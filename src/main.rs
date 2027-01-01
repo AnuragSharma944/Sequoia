@@ -4,6 +4,7 @@ mod adblock;
 mod browser;
 mod darkmode;
 mod downloader;
+mod importer;
 mod storage;
 mod suggest;
 mod ui;
@@ -188,6 +189,8 @@ enum PanelMsg {
     SetVolumeBooster { enabled: bool, boost: u32, limiter: bool },
     SetThemeColor { color: String },
     OpenWelcomePage,
+    ImportBrowserData { browser_id: String, bookmarks: bool, history: bool },
+    ImportBookmarksHtml,
     SetSidebarSide { side: String },
     SetAccentMode { mode: String },
     SetAccentColor { color: String },
@@ -286,6 +289,7 @@ enum UserEvent {
     FullScreenChanged(bool),
     SuggestionsReady { req_id: u64, web_terms: Vec<String> },
     DownloadDirPicked(String),
+    ImportHtmlPicked(String),
     DownloaderUpdate,
 }
 
@@ -331,6 +335,8 @@ struct PanelSyncPayload {
     home_config: HomeConfig,
     has_custom_wallpaper: bool,
     wallpaper_version: u64,
+    detected_browsers: Vec<importer::DetectedBrowser>,
+    import_status: String,
     storage_path: String,
 }
 
@@ -713,6 +719,8 @@ fn sync_panel(
     extensions_dir: &Path,
     cached_extensions: &[ExtensionMeta],
     media: &MediaAssets,
+    detected_browsers: &[importer::DetectedBrowser],
+    import_status: &str,
 ) {
     let Some(panel) = open_panel else { return; };
     let active_url = tabs.get(&active_id).map(|t| t.url.as_str()).unwrap_or("");
@@ -744,6 +752,8 @@ fn sync_panel(
         home_config: storage.data.home_config.clone(),
         has_custom_wallpaper: media.has_custom_wp,
         wallpaper_version: media.wp_version,
+        detected_browsers: detected_browsers.to_vec(),
+        import_status: import_status.to_string(),
         storage_path: storage.file_path().display().to_string(),
     };
     if let Ok(json) = serde_json::to_string(&payload) {
@@ -854,20 +864,34 @@ fn layout_all(
     let is_max = window.is_maximized();
     win_webview::set_window_corners(&window, !is_max && !fullscreen);
     let theme_color = storage.data.theme_color.replace('\'', "");
-    let _ = winctl_wv.evaluate_script(&format!(
-        "window.__APPLY_THEME__ && window.__APPLY_THEME__('{theme_color}');\
-         window.__SET_MAXIMIZED__ && window.__SET_MAXIMIZED__({is_max});\
-         window.__SET_MENU_ACTIVE__ && window.__SET_MENU_ACTIVE__({menu_open});"
-    ));
+    static LAST_WINCTL: std::sync::Mutex<(String, bool, bool)> = std::sync::Mutex::new((String::new(), false, false));
+    let winctl_sig = (theme_color.clone(), is_max, menu_open);
+    let send_winctl = LAST_WINCTL.lock().map(|mut g| {
+        if *g == winctl_sig { false } else { *g = winctl_sig; true }
+    }).unwrap_or(true);
+    if send_winctl {
+        let _ = winctl_wv.evaluate_script(&format!(
+            "window.__APPLY_THEME__ && window.__APPLY_THEME__('{theme_color}');\
+             window.__SET_MAXIMIZED__ && window.__SET_MAXIMIZED__({is_max});\
+             window.__SET_MENU_ACTIVE__ && window.__SET_MENU_ACTIVE__({menu_open});"
+        ));
+    }
     if let Some(active_tab) = tabs.get(&active_id) {
         let sb_open = sidebar_pos > 0.05 && !fullscreen;
         let sb_right = storage.data.sidebar_side == "right";
         let left_outer = !sb_open || sb_right;
         let right_outer = !sb_open || !sb_right;
-        let _ = active_tab.webview.evaluate_script(&format!(
-            "window.__SQ_CHROME_INFO__ = {{ left: {left_outer}, right: {right_outer}, max: {} }};",
-            is_max || fullscreen
-        ));
+        let max_or_fs = is_max || fullscreen;
+        static LAST_CHROME: std::sync::Mutex<(u64, bool, bool, bool)> = std::sync::Mutex::new((0, false, false, false));
+        let chrome_sig = (active_id, left_outer, right_outer, max_or_fs);
+        let send_chrome = LAST_CHROME.lock().map(|mut g| {
+            if *g == chrome_sig { false } else { *g = chrome_sig; true }
+        }).unwrap_or(true);
+        if send_chrome {
+            let _ = active_tab.webview.evaluate_script(&format!(
+                "window.__SQ_CHROME_INFO__ = {{ left: {left_outer}, right: {right_outer}, max: {max_or_fs} }};"
+            ));
+        }
     }
 }
 
@@ -1276,6 +1300,8 @@ fn main() {
         &storage.data.allowlisted_domains,
     );
     let downloader = Downloader::new(&storage.data_dir, &storage.data.download_dir);
+    let detected_browsers = importer::detect_browsers();
+    let mut import_status = String::new();
     let media = Arc::new(Mutex::new(MediaAssets::from_storage(&storage)));
     let (init_tint, init_mono) = effective_wallpaper_tint(&storage);
     let init_custom_wp = media.lock().map(|g| g.has_custom_wp).unwrap_or(false);
@@ -1478,6 +1504,20 @@ fn main() {
                         is_fullscreen = fs;
                         window.set_fullscreen(if fs { Some(Fullscreen::Borderless(None)) } else { None });
                         need_layout = true;
+                    }
+                    UserEvent::ImportHtmlPicked(path) => {
+                        match std::fs::read_to_string(&path) {
+                            Ok(html) => {
+                                let bms = importer::parse_html_bookmarks(&html);
+                                let (ba, _) = storage.import_bookmarks_and_history(bms, Vec::new());
+                                import_status = format!("Imported {ba} bookmarks from HTML file!");
+                            }
+                            Err(e) => {
+                                import_status = format!("Could not read HTML file: {e}");
+                            }
+                        }
+                        need_panel = true;
+                        need_chrome = true;
                     }
                     UserEvent::DownloadDirPicked(path) => {
                         let clean = path.trim().to_string();
@@ -1893,6 +1933,38 @@ fn main() {
                             tabs.insert(id, tab); tab_order.push(id); active_tab_id = id;
                             need_layout = true; need_chrome = true;
                         }
+                        PanelMsg::ImportBrowserData { browser_id, bookmarks, history } => {
+                            if let Some(browser) = detected_browsers.iter().find(|b| b.id == browser_id).cloned() {
+                                let (bms, hist, err) = importer::read_browser_data(&browser, bookmarks, history);
+                                let (ba, ha) = storage.import_bookmarks_and_history(bms, hist);
+                                import_status = if let Some(e) = err {
+                                    format!("Imported {ba} bookmarks & {ha} history from {} ({e})", browser.name)
+                                } else {
+                                    format!("Imported {ba} bookmarks & {ha} history from {}!", browser.name)
+                                };
+                                need_panel = true; need_chrome = true;
+                            }
+                        }
+                        PanelMsg::ImportBookmarksHtml => {
+                            let p = proxy.clone();
+                            std::thread::spawn(move || {
+                                #[cfg(target_os = "windows")]
+                                {
+                                    use std::os::windows::process::CommandExt;
+                                    let ps = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.OpenFileDialog; $f.Filter = 'HTML Bookmarks (*.html;*.htm)|*.html;*.htm'; $f.Title = 'Select exported bookmarks.html'; if ($f.ShowDialog() -eq 'OK') { [Console]::Out.Write($f.FileName) }";
+                                    if let Ok(out) = std::process::Command::new("powershell")
+                                        .args(["-NoProfile", "-Sta", "-Command", ps])
+                                        .creation_flags(0x0800_0000)
+                                        .output()
+                                    {
+                                        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                                        if !s.is_empty() {
+                                            let _ = p.send_event(UserEvent::ImportHtmlPicked(s));
+                                        }
+                                    }
+                                }
+                            });
+                        }
                         PanelMsg::ToggleDarkModeHost { domain } => {
                             let clean = domain.trim().to_ascii_lowercase().trim_start_matches("www.").to_string();
                             if !clean.is_empty() {
@@ -2304,12 +2376,12 @@ fn main() {
         let sidebar_target = if (!storage.data.sidebar_collapsed || sidebar_peeking) && !is_fullscreen { 1.0 } else { 0.0 };
         let dd_target = if topbar_want { dropdown_target_h } else { 0.0 };
 
-        // Snappy, zero-lag sidebar slide!
+        // Ultra-snappy, silky spring slide!
         let sb_moved = if storage.data.reduced_motion {
             let changed = (sidebar_chan.pos - sidebar_target).abs() > 0.001;
             sidebar_chan.pos = sidebar_target; sidebar_chan.vel = 0.0; changed
         } else {
-            sidebar_chan.step(sidebar_target, dt, 540.0, 42.0)
+            sidebar_chan.step(sidebar_target, dt, 920.0, 58.0)
         };
 
         // Single-stage smooth search dropdown: grow overlay HWND immediately (so CSS animates at
@@ -2338,12 +2410,25 @@ fn main() {
         let topbar_shown = topbar_open_sent || topbar_hide_at.is_some();
         let winctl_shown = winctl_open_sent || winctl_hide_at.is_some();
 
-        if sb_moved || dd_moved || need_layout {
+        if need_layout || dd_moved {
             layout_all(
                 &window, &sidebar, &topbar_win, &winctl_win, &winctl, &menu_win, &panel_win,
                 &tabs, active_tab_id, open_panel, panel_offset, &storage,
                 sidebar_chan.pos, topbar_shown, dropdown_win_h, winctl_shown, menu_open, is_fullscreen,
             );
+        } else if sb_moved {
+            // Slide ONLY the sidebar view during animation — zero YouTube HWND resize or JS IPC spam!
+            let (w, h) = window_logical_size(&window);
+            let sb_w = storage.data.sidebar_width;
+            let is_right = storage.data.sidebar_side == "right";
+            let sx = if is_right { w - sidebar_chan.pos * sb_w } else { (sidebar_chan.pos - 1.0) * sb_w };
+            if sidebar_chan.pos > 0.01 || !storage.data.sidebar_collapsed {
+                let _ = sidebar.set_bounds(rect(sx, 0.0, sb_w, h));
+                let _ = sidebar.set_visible(true);
+                win_webview::bring_to_top(&sidebar);
+            } else {
+                let _ = sidebar.set_visible(false);
+            }
         }
         if need_chrome {
             sync_chrome_views(&sidebar, &topbar, &menu, &tabs, &tab_order, active_tab_id, &storage, &adblock, open_panel);
@@ -2353,7 +2438,7 @@ fn main() {
                 let list = cached_extensions.lock().map(|g| g.clone()).unwrap_or_default();
                 sync_panel(
                     &panel, open_panel, &tabs, active_tab_id, &storage, &adblock,
-                    &downloader, &extensions_dir, &list, &m,
+                    &downloader, &extensions_dir, &list, &m, &detected_browsers, &import_status,
                 );
             }
         }

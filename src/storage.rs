@@ -337,6 +337,68 @@ impl Storage {
         let _ = self.save();
     }
 
+    pub fn import_bookmarks_and_history(
+        &mut self,
+        bms: Vec<crate::importer::ImportedBookmark>,
+        hist: Vec<crate::importer::ImportedHistory>,
+    ) -> (usize, usize) {
+        use std::collections::HashSet;
+        let mut bm_seen: HashSet<String> = self
+            .data
+            .bookmarks
+            .iter()
+            .map(|b| b.url.trim_end_matches('/').to_ascii_lowercase())
+            .collect();
+        let mut bm_added = 0usize;
+        let now = now_unix();
+        for b in bms {
+            let key = b.url.trim_end_matches('/').to_ascii_lowercase();
+            if key.is_empty() || !bm_seen.insert(key) {
+                continue;
+            }
+            let id = self.data.next_bookmark_id;
+            self.data.next_bookmark_id += 1;
+            let title = if b.title.trim().is_empty() { b.url.clone() } else { b.title.trim().to_string() };
+            self.data.bookmarks.push(Bookmark {
+                id,
+                title,
+                url: b.url,
+                created_at: now,
+            });
+            bm_added += 1;
+        }
+
+        let mut h_seen: HashSet<String> = self
+            .data
+            .history
+            .iter()
+            .map(|h| h.url.trim_end_matches('/').to_ascii_lowercase())
+            .collect();
+        let mut h_added = 0usize;
+        for h in hist {
+            if self.data.history.len() >= MAX_HISTORY_ENTRIES {
+                break;
+            }
+            let key = h.url.trim_end_matches('/').to_ascii_lowercase();
+            if key.is_empty() || h.url.contains("rustbrowser.localhost") || !h_seen.insert(key) {
+                continue;
+            }
+            let title = if h.title.trim().is_empty() { h.url.clone() } else { h.title.trim().to_string() };
+            self.data.history.push(HistoryEntry {
+                title,
+                url: h.url,
+                visited_at: now,
+                visit_count: h.visit_count.max(1),
+            });
+            h_added += 1;
+        }
+
+        if bm_added > 0 || h_added > 0 {
+            let _ = self.save();
+        }
+        (bm_added, h_added)
+    }
+
     pub fn record_history(&mut self, title: &str, url: &str) {
         if url.is_empty() || !url.starts_with("http") {
             return;

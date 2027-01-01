@@ -78,11 +78,16 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
     background: transparent; color: var(--text-2);
     display: flex; align-items: center; gap: 9px;
     font-size: 12.4px; font-weight: 450; text-align: left; cursor: pointer;
-    transition: background 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease), transform 140ms var(--ease);
+    transition: background 120ms var(--ease), color 120ms var(--ease), border-color 120ms var(--ease), transform 140ms var(--ease);
+    will-change: transform;
   }
-  .tab:hover { background: var(--surface); color: var(--text); }
-  .tab:active { transform: scale(0.985); }
-  .tab.active { background: var(--active); border-color: var(--border); color: #fff; font-weight: 550; }
+  .tab:hover { background: var(--surface); color: var(--text); transform: translateX(2px); }
+  .tab:active { transform: scale(0.975); }
+  .tab.active { background: var(--active); border-color: var(--border); color: #fff; font-weight: 550; transform: translateX(0); }
+  .tab.active::before {
+    content: ""; position: absolute; left: 3px; top: 8px; bottom: 8px; width: 2.5px;
+    border-radius: 99px; background: var(--accent); opacity: 0.9;
+  }
   .tab-dot { width: 17px; height: 17px; border-radius: 4px; flex-shrink: 0; display: grid; place-items: center; font-size: 9.5px; font-weight: 700; color: var(--text); overflow: hidden; }
   .tab-dot img { width: 15px; height: 15px; object-fit: contain; border-radius: 3.5px; display: block; }
   .tab-dot.loading { border: 1.7px solid rgba(255,255,255,0.2); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; }
@@ -186,7 +191,7 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
     const cleanHost = tab.host.replace(/^www\./, '');
     const letter = cleanHost.charAt(0).toUpperCase();
     const safeHost = encodeURIComponent(cleanHost);
-    return `<img src="https://www.google.com/s2/favicons?domain=${safeHost}&sz=64" alt="${letter}" referrerpolicy="no-referrer" onerror="this.replaceWith(document.createTextNode('${letter}'))" />`;
+    return `<img loading="lazy" decoding="async" src="https://www.google.com/s2/favicons?domain=${safeHost}&sz=64" alt="${letter}" referrerpolicy="no-referrer" onerror="this.replaceWith(document.createTextNode('${letter}'))" />`;
   }
   function renderTabs(tabs, activeId) {
     const sig = tabs.map(t => `${t.id}:${t.title}:${t.host}:${t.is_loading ? 1 : 0}`).join('|') + '#' + activeId;
@@ -1528,6 +1533,24 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
             <div class="kbd-row"><span>uBlock Shield</span><kbd>Ctrl + Shift + A</kbd></div>
           </div>
           <div class="card">
+            <div class="setting-label">Import from Another Browser</div>
+            <div class="setting-desc">Transfer Bookmarks &amp; History from Chrome, Brave, Edge, Arc, Vivaldi, Opera, Firefox, or Zen Browser.</div>
+            <div id="import-browsers" style="display:flex;flex-direction:column;gap:7px;margin-top:10px;">
+              ${(state.detected_browsers || []).length
+                ? (state.detected_browsers || []).map(b => `
+                  <div class="item-row" style="padding:8px 10px;margin:0;">
+                    <div class="item-main">
+                      <div class="item-title">${esc(b.name)}</div>
+                      <div class="item-sub">${[b.has_bookmarks ? 'Bookmarks' : '', b.has_history ? 'History' : ''].filter(Boolean).join(' · ')}</div>
+                    </div>
+                    <button class="btn btn-emerald" data-imp-id="${esc(b.id)}" style="height:28px;padding:0 12px;font-size:11.4px;">Import</button>
+                  </div>`).join('')
+                : `<div class="setting-desc" style="margin:2px 0;">No browser profiles detected automatically.</div>`}
+            </div>
+            <button class="btn btn-full" id="import-html-btn" style="margin-top:9px;margin-bottom:0;">Import Bookmarks HTML File...</button>
+            ${state.import_status ? `<div class="dl-status" style="margin-top:8px;color:#4ade80;">${esc(state.import_status)}</div>` : ''}
+          </div>
+          <div class="card">
             <div class="setting-label">Local Storage</div>
             <div class="setting-desc">All Sequoia bookmarks, history &amp; preferences stay on your PC.</div>
             <div class="path-box">${esc(state.storage_path)}</div>
@@ -1535,6 +1558,11 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
           </div>
         </div>
       </div>`;
+    contentEl.querySelectorAll('[data-imp-id]').forEach(b => b.addEventListener('click', () => {
+      b.disabled = true; b.textContent = 'Importing...';
+      send({ type: 'import_browser_data', browser_id: b.dataset.impId, bookmarks: true, history: true });
+    }));
+    const ih = document.getElementById('import-html-btn'); if (ih) ih.addEventListener('click', () => send({ type: 'import_bookmarks_html' }));
     contentEl.querySelectorAll('[data-theme]').forEach(b => b.addEventListener('click', () => send({ type: 'set_theme_color', color: b.dataset.theme })));
     const tp = document.getElementById('theme-custom-pick'); if (tp) tp.addEventListener('input', (e) => send({ type: 'set_theme_color', color: e.target.value }));
     const tr = document.getElementById('theme-reset-btn'); if (tr) tr.addEventListener('click', () => send({ type: 'set_theme_color', color: '' }));
