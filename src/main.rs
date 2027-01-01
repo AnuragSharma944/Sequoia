@@ -1138,7 +1138,7 @@ fn build_tab(
     #[cfg(target_os = "windows")]
     {
         builder = builder
-            .with_additional_browser_args("--enable-features=PlatformHEVCDecoderSupport")
+            .with_additional_browser_args("--ignore-gpu-blocklist --enable-gpu-rasterization --enable-zero-copy --enable-features=PlatformHEVCDecoderSupport,CanvasOopRasterization")
             .with_browser_extensions_enabled(true)
             .with_extensions_path(extensions_dir.to_path_buf());
     }

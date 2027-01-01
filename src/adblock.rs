@@ -113,34 +113,25 @@ pub const UBLOCK_COSMETIC_SCRIPT: &str = r####"
       });
     } catch (_) {}
 
-    const origJsonParse = JSON.parse;
-    JSON.parse = function () {
-      const res = origJsonParse.apply(this, arguments);
-      if (res && typeof res === 'object' && (res.adPlacements || res.playerAds || res.adSlots || (res.playerResponse && (res.playerResponse.adPlacements || res.playerResponse.playerAds)))) {
-        return stripAds(res);
-      }
-      return res;
-    };
-
     if (typeof window.fetch === 'function') {
       const origFetch = window.fetch;
       window.fetch = async function () {
+        const arg0 = arguments[0];
+        const url = typeof arg0 === 'string' ? arg0 : (arg0 && arg0.url) || '';
         const res = await origFetch.apply(this, arguments);
-        try {
-          const url = typeof arguments[0] === 'string' ? arguments[0] : (arguments[0] && arguments[0].url) || '';
-          if (url.includes('/youtubei/v1/player') || url.includes('/youtubei/v1/reel') || url.includes('/youtubei/v1/next')) {
-            const clone = res.clone();
-            const text = await clone.text();
-            if (text && (text.includes('adPlacements') || text.includes('playerAds') || text.includes('adSlots'))) {
-              const data = stripAds(origJsonParse(text));
+        if (url && url.includes('/youtubei/v1/player')) {
+          try {
+            const text = await res.clone().text();
+            if (text && (text.includes('"adPlacements"') || text.includes('"playerAds"') || text.includes('"adSlots"'))) {
+              const data = stripAds(JSON.parse(text));
               return new Response(JSON.stringify(data), {
                 status: res.status,
                 statusText: res.statusText,
                 headers: res.headers,
               });
             }
-          }
-        } catch (_) {}
+          } catch (_) {}
+        }
         return res;
       };
     }
@@ -226,14 +217,19 @@ pub const UBLOCK_COSMETIC_SCRIPT: &str = r####"
         if (video && video.paused) { try { video.play(); } catch (_) {} }
       }
     };
-    const startObs = () => {
-      const target = document.documentElement;
-      if (!target) return;
-      const obs = new MutationObserver(handleAds);
-      obs.observe(target, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+    let observedPlayer = null;
+    const attachPlayerObserver = () => {
+      const player = document.querySelector('.html5-video-player');
+      if (player && player !== observedPlayer) {
+        observedPlayer = player;
+        const obs = new MutationObserver(handleAds);
+        obs.observe(player, { attributes: true, attributeFilter: ['class'] });
+      }
     };
-    startObs();
-    setInterval(handleAds, 180);
+    setInterval(() => {
+      attachPlayerObserver();
+      handleAds();
+    }, 250);
   }
 })();
 "####;

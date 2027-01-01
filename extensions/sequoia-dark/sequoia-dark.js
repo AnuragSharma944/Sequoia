@@ -16,6 +16,7 @@
 
   const SKIP_HOSTS = [
     "rustbrowser.localhost",
+    "youtube.com",
     "netflix.com",
     "primevideo.com",
     "hotstar.com",

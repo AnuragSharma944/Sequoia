@@ -60,7 +60,7 @@ impl Downloader {
         let _ = std::fs::create_dir_all(&default_output_dir);
 
         let output_dir = if !custom_output_dir.trim().is_empty() {
-            let p = PathBuf::from(custom_output_dir.trim());
+            let p = ensure_sequoia_subfolder(&PathBuf::from(custom_output_dir.trim()));
             let _ = std::fs::create_dir_all(&p);
             if p.is_dir() { p } else { default_output_dir.clone() }
         } else {
@@ -100,6 +100,7 @@ impl Downloader {
 
     pub fn set_output_dir(&self, path: Option<PathBuf>) -> PathBuf {
         let next = path
+            .map(|p| ensure_sequoia_subfolder(&p))
             .filter(|p| {
                 let _ = std::fs::create_dir_all(p);
                 p.is_dir()
@@ -340,12 +341,12 @@ impl Downloader {
             match mode {
                 DownloadMode::Video => {
                     if ffmpeg.is_some() {
-                        // Absolute highest resolution, FPS, and bitrate available (4K/8K/HDR) — never capped to H.264/MP4-only!
+                        // Max resolution & FPS first (4K/8K/1440p/1080p60), then fast hardware-decoded H.264/AAC for instant crisp playback!
                         cmd.args([
                             "-f",
                             "bv*+ba/b",
                             "-S",
-                            "res,fps,hdr:12,br",
+                            "res,fps,hdr:12,vcodec:h264,acodec:aac,br",
                             "--merge-output-format",
                             "mp4",
                         ]);
@@ -481,6 +482,18 @@ impl Downloader {
                 item.failed = failed;
             }
         }
+    }
+}
+
+fn ensure_sequoia_subfolder(path: &Path) -> PathBuf {
+    let already_named = path
+        .file_name()
+        .map(|n| n.to_string_lossy().eq_ignore_ascii_case("Sequoia"))
+        .unwrap_or(false);
+    if already_named {
+        path.to_path_buf()
+    } else {
+        path.join("Sequoia")
     }
 }
 
