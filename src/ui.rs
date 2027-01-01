@@ -2250,6 +2250,7 @@ pub fn render_welcome_html(state_json: &str) -> String {
   .btn {{
     height: 42px; padding: 0 20px; border-radius: 13px; border: 1px solid var(--border);
     background: var(--card); color: var(--text); font-size: 13.2px; font-weight: 600;
+    display: inline-flex; align-items: center; justify-content: center; line-height: 1;
     cursor: pointer; transition: background 140ms var(--ease), transform 140ms var(--ease);
   }}
   .btn:hover {{ background: var(--hover); }}

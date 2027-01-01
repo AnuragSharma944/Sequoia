@@ -73,7 +73,7 @@ impl Downloader {
             }),
         });
 
-        // Probe PATH asynchronously on startup so UI thread NEVER blocks on where.exe!
+        // Probe PATH & known WinGet dirs asynchronously so UI thread NEVER blocks!
         let bg = dl.clone();
         thread::spawn(move || {
             bg.refresh_tools_cache();
@@ -83,9 +83,17 @@ impl Downloader {
 
     pub fn refresh_tools_cache(&self) {
         let local_yt = self.bin_dir.join("yt-dlp.exe");
-        let yt = if local_yt.exists() { Some(local_yt) } else { which("yt-dlp") };
+        let yt = if local_yt.exists() {
+            Some(local_yt)
+        } else {
+            which("yt-dlp").or_else(|| find_winget_exe("yt-dlp.exe"))
+        };
         let local_ff = self.bin_dir.join("ffmpeg.exe");
-        let ff = if local_ff.exists() { Some(local_ff) } else { which("ffmpeg") };
+        let ff = if local_ff.exists() {
+            Some(local_ff)
+        } else {
+            which("ffmpeg").or_else(|| find_winget_exe("ffmpeg.exe"))
+        };
         if let Ok(mut g) = self.inner.lock() {
             g.yt_dlp_cached = yt;
             g.ffmpeg_cached = ff;
@@ -97,7 +105,18 @@ impl Downloader {
         if local.exists() {
             return Some(local);
         }
-        self.inner.lock().ok().and_then(|g| g.yt_dlp_cached.clone())
+        if let Some(p) = self.inner.lock().ok().and_then(|g| g.yt_dlp_cached.clone()) {
+            if p.exists() {
+                return Some(p);
+            }
+        }
+        let found = which("yt-dlp").or_else(|| find_winget_exe("yt-dlp.exe"));
+        if let Some(ref p) = found {
+            if let Ok(mut g) = self.inner.lock() {
+                g.yt_dlp_cached = Some(p.clone());
+            }
+        }
+        found
     }
 
     pub fn ffmpeg_path(&self) -> Option<PathBuf> {
@@ -105,7 +124,18 @@ impl Downloader {
         if local.exists() {
             return Some(local);
         }
-        self.inner.lock().ok().and_then(|g| g.ffmpeg_cached.clone())
+        if let Some(p) = self.inner.lock().ok().and_then(|g| g.ffmpeg_cached.clone()) {
+            if p.exists() {
+                return Some(p);
+            }
+        }
+        let found = which("ffmpeg").or_else(|| find_winget_exe("ffmpeg.exe"));
+        if let Some(ref p) = found {
+            if let Ok(mut g) = self.inner.lock() {
+                g.ffmpeg_cached = Some(p.clone());
+            }
+        }
+        found
     }
 
     #[allow(dead_code)]
@@ -147,27 +177,37 @@ impl Downloader {
 
         let this = self.clone();
         thread::spawn(move || {
-            let status = Command::new("winget")
-                .args([
-                    "install",
-                    "--id",
-                    "yt-dlp.yt-dlp",
-                    "--accept-package-agreements",
-                    "--accept-source-agreements",
-                    "--silent",
-                ])
-                .status();
+            let mut c1 = Command::new("winget");
+            c1.args([
+                "install",
+                "--id",
+                "yt-dlp.yt-dlp",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+                "--silent",
+            ]);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                c1.creation_flags(0x0800_0000);
+            }
+            let status = c1.status();
 
-            let ff_status = Command::new("winget")
-                .args([
-                    "install",
-                    "--id",
-                    "Gyan.FFmpeg",
-                    "--accept-package-agreements",
-                    "--accept-source-agreements",
-                    "--silent",
-                ])
-                .status();
+            let mut c2 = Command::new("winget");
+            c2.args([
+                "install",
+                "--id",
+                "Gyan.FFmpeg",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+                "--silent",
+            ]);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                c2.creation_flags(0x0800_0000);
+            }
+            let ff_status = c2.status();
 
             this.refresh_tools_cache();
             let mut g = this.inner.lock().unwrap();
@@ -177,9 +217,11 @@ impl Downloader {
                     g.install_status = "Ready! Highest quality downloads enabled.".to_string();
                 }
                 _ => {
-                    g.install_status =
-                        "Install finished — restart Sequoia if PATH updated, or install yt-dlp/ffmpeg manually."
-                            .to_string();
+                    g.install_status = if g.yt_dlp_cached.is_some() && g.ffmpeg_cached.is_some() {
+                        "Tools found and ready for highest quality downloads!".to_string()
+                    } else {
+                        "Install finished — click Retry or restart Sequoia if PATH updated.".to_string()
+                    };
                 }
             }
             drop(g);
@@ -187,17 +229,29 @@ impl Downloader {
         });
     }
 
-    pub fn start_download<F>(self: &Arc<Self>, url: String, mode: DownloadMode, on_update: F)
+    pub fn start_download<F>(self: &Arc<Self>, raw_url: String, mode: DownloadMode, on_update: F)
     where
         F: Fn() + Send + Sync + 'static,
     {
+        let url = raw_url.trim().to_string();
+        if url.is_empty() {
+            return;
+        }
         let Some(yt_dlp) = self.yt_dlp_path() else {
             let mut g = self.inner.lock().unwrap();
-            g.install_status = "yt-dlp not found. Click 'Install Tools' below first.".to_string();
+            g.install_status = "yt-dlp not found. Click 'Install yt-dlp & ffmpeg' first.".to_string();
             drop(g);
             on_update();
             return;
         };
+        let ffmpeg = self.ffmpeg_path();
+        if mode == DownloadMode::Audio && ffmpeg.is_none() {
+            let mut g = self.inner.lock().unwrap();
+            g.install_status = "ffmpeg is required for MP3 extraction. Click Install Tools first.".to_string();
+            drop(g);
+            on_update();
+            return;
+        }
 
         let id = {
             let mut g = self.inner.lock().unwrap();
@@ -209,8 +263,8 @@ impl Downloader {
                     id,
                     url: url.clone(),
                     mode,
-                    status: "Starting...".to_string(),
-                    progress: 0.0,
+                    status: "Starting yt-dlp...".to_string(),
+                    progress: 2.0,
                     done: false,
                     failed: false,
                     output_dir: self.output_dir.display().to_string(),
@@ -225,18 +279,28 @@ impl Downloader {
 
         let this = self.clone();
         let out_dir = self.output_dir.clone();
-        let ffmpeg = self.ffmpeg_path();
 
         thread::spawn(move || {
-            let mut cmd = Command::new(yt_dlp);
+            let mut cmd = Command::new(&yt_dlp);
             cmd.arg("--newline")
                 .arg("--no-warnings")
+                .arg("--no-playlist")
+                .arg("--windows-filenames")
+                .arg("--retries")
+                .arg("3")
+                .arg("--fragment-retries")
+                .arg("3")
                 .arg("-P")
                 .arg(&out_dir)
                 .arg("-o")
-                .arg("%(title)s.%(ext)s");
+                .arg("%(title).120s.%(ext)s");
 
-            if let Some(ff) = ffmpeg {
+            // Make deno / winget tools visible even when Sequoia launched from Start Menu / explorer!
+            if let Some(extra_path) = extended_path_env() {
+                cmd.env("PATH", extra_path);
+            }
+
+            if let Some(ref ff) = ffmpeg {
                 if let Some(parent) = ff.parent() {
                     cmd.arg("--ffmpeg-location").arg(parent);
                 }
@@ -244,10 +308,28 @@ impl Downloader {
 
             match mode {
                 DownloadMode::Video => {
-                    cmd.args(["-f", "bv*+ba/b", "--merge-output-format", "mp4"]);
+                    if ffmpeg.is_some() {
+                        // Highest quality playable MP4 + best audio merged cleanly!
+                        cmd.args([
+                            "-f",
+                            "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b",
+                            "--merge-output-format",
+                            "mp4",
+                        ]);
+                    } else {
+                        cmd.args(["-f", "best[ext=mp4]/best"]);
+                    }
                 }
                 DownloadMode::Audio => {
-                    cmd.args(["-x", "--audio-format", "mp3", "--audio-quality", "0"]);
+                    cmd.args([
+                        "-f",
+                        "bestaudio/best",
+                        "-x",
+                        "--audio-format",
+                        "mp3",
+                        "--audio-quality",
+                        "0",
+                    ]);
                 }
             }
 
@@ -264,32 +346,80 @@ impl Downloader {
             let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => {
-                    this.update_item(id, &format!("Failed: {e}"), 0.0, true, true);
+                    this.update_item(id, &format!("Launch failed: {e}"), 0.0, true, true);
                     on_update();
                     return;
                 }
             };
 
+            // Drain stderr concurrently so yt-dlp NEVER deadlocks on a full pipe and we capture real error text!
+            let stderr_handle = child.stderr.take().map(|stderr| {
+                thread::spawn(move || {
+                    let mut last_err = String::new();
+                    let reader = BufReader::new(stderr);
+                    for line in reader.lines().map_while(Result::ok) {
+                        let t = line.trim();
+                        if !t.is_empty() && (t.contains("ERROR") || last_err.is_empty() || !t.starts_with("WARNING")) {
+                            last_err = t.to_string();
+                        }
+                    }
+                    last_err
+                })
+            });
+
+            let mut last_file = String::new();
             if let Some(stdout) = child.stdout.take() {
                 let reader = BufReader::new(stdout);
                 for line in reader.lines().map_while(Result::ok) {
                     if let Some(pct) = parse_percent(&line) {
                         this.update_item(id, line.trim(), pct, false, false);
                         on_update();
-                    } else if line.contains("[Merger]") || line.contains("[ExtractAudio]") {
+                    } else if line.contains("Destination:") {
+                        if let Some(name) = line.split("Destination:").nth(1) {
+                            let base = Path::new(name.trim())
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_default();
+                            if !base.is_empty() {
+                                last_file = base;
+                            }
+                        }
+                        this.update_item(id, "Downloading stream...", 5.0, false, false);
+                        on_update();
+                    } else if line.contains("has already been downloaded") {
+                        this.update_item(id, "Already in Downloads\\Sequoia", 100.0, false, false);
+                        on_update();
+                    } else if line.contains("[Merger]") || line.contains("[ExtractAudio]") || line.contains("[VideoConvertor]") {
                         this.update_item(id, "Finalizing highest quality...", 99.0, false, false);
                         on_update();
                     }
                 }
             }
 
+            let err_msg = stderr_handle
+                .and_then(|h| h.join().ok())
+                .unwrap_or_default();
+
             let exit = child.wait();
             match exit {
                 Ok(s) if s.success() => {
-                    this.update_item(id, "Saved to Downloads\\Sequoia", 100.0, true, false);
+                    let done_msg = if last_file.is_empty() {
+                        "Saved to Downloads\\Sequoia".to_string()
+                    } else {
+                        format!("Saved: {last_file}")
+                    };
+                    this.update_item(id, &done_msg, 100.0, true, false);
                 }
                 _ => {
-                    this.update_item(id, "Download failed — check link or ffmpeg.", 0.0, true, true);
+                    let clean_err = err_msg
+                        .trim_start_matches("ERROR:")
+                        .trim();
+                    let msg = if clean_err.is_empty() {
+                        "Download failed — check URL or update yt-dlp.".to_string()
+                    } else {
+                        clean_err.to_string()
+                    };
+                    this.update_item(id, &msg, 0.0, true, true);
                 }
             }
             on_update();
@@ -306,13 +436,76 @@ impl Downloader {
     fn update_item(&self, id: u64, status: &str, progress: f32, done: bool, failed: bool) {
         if let Ok(mut g) = self.inner.lock() {
             if let Some(item) = g.items.iter_mut().find(|i| i.id == id) {
-                item.status = status.chars().take(68).collect();
+                item.status = status.chars().take(96).collect();
                 item.progress = progress.clamp(0.0, 100.0);
                 item.done = done;
                 item.failed = failed;
             }
         }
     }
+}
+
+fn extended_path_env() -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Ok(cur) = std::env::var("PATH") {
+        parts.push(cur);
+    }
+    if let Some(local) = dirs::data_local_dir() {
+        let links = local.join("Microsoft").join("WinGet").join("Links");
+        if links.is_dir() {
+            parts.push(links.display().to_string());
+        }
+        let pkgs = local.join("Microsoft").join("WinGet").join("Packages");
+        if let Ok(entries) = std::fs::read_dir(&pkgs) {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.contains("deno") || name.contains("yt-dlp") || name.contains("ffmpeg") {
+                    parts.push(e.path().display().to_string());
+                }
+            }
+        }
+    }
+    if parts.is_empty() { None } else { Some(parts.join(";")) }
+}
+
+fn find_winget_exe(exe_name: &str) -> Option<PathBuf> {
+    let local = dirs::data_local_dir()?;
+    let direct = local.join("Microsoft").join("WinGet").join("Links").join(exe_name);
+    if direct.exists() {
+        return Some(direct);
+    }
+    let pkgs = local.join("Microsoft").join("WinGet").join("Packages");
+    let entries = std::fs::read_dir(&pkgs).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_dir() {
+            continue;
+        }
+        if let Some(found) = find_file_recursive(&p, exe_name, 3) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_file_recursive(dir: &Path, target_name: &str, depth: usize) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file()
+            && p.file_name()
+                .map(|n| n.to_string_lossy().eq_ignore_ascii_case(target_name))
+                .unwrap_or(false)
+        {
+            return Some(p);
+        }
+        if depth > 0 && p.is_dir() {
+            if let Some(found) = find_file_recursive(&p, target_name, depth - 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
 
 fn which(name: &str) -> Option<PathBuf> {
