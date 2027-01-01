@@ -192,6 +192,7 @@ enum PanelMsg {
     SetAccentMode { mode: String },
     SetAccentColor { color: String },
     SetWallpaperAccent { color: String },
+    SetPinChrome { enabled: bool },
     SetReducedMotion { enabled: bool },
     SetCustomWallpaper { ext: String, data_b64: String },
     ResetWallpaper,
@@ -325,6 +326,7 @@ struct PanelSyncPayload {
     accent_mode: String,
     accent_color: String,
     wallpaper_accent_color: String,
+    pin_chrome: bool,
     reduced_motion: bool,
     home_config: HomeConfig,
     has_custom_wallpaper: bool,
@@ -346,6 +348,9 @@ struct Tab {
 struct SharedNewtabData {
     home_config: HomeConfig,
     reduced_motion: bool,
+    has_custom_wp: bool,
+    theme_tint_hex: String,
+    monochrome_tint: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -654,18 +659,32 @@ fn sync_chrome_views(
     }
     let blocked_count = adblock.tab_blocked_count(active_id);
     let collapsed = storage.data.sidebar_collapsed;
+    let pin_chrome = storage.data.pin_chrome;
     let theme_color = storage.data.theme_color.replace('\'', "");
     let _ = menu.evaluate_script(&format!(
-        "window.__MENU_SYNC__ && window.__MENU_SYNC__({{blocked_count:{blocked_count},sidebar_collapsed:{collapsed},sidebar_side:'{side}',theme_color:'{theme_color}'}});"
+        "window.__MENU_SYNC__ && window.__MENU_SYNC__({{blocked_count:{blocked_count},sidebar_collapsed:{collapsed},sidebar_side:'{side}',theme_color:'{theme_color}',pin_chrome:{pin_chrome}}});"
     ));
 }
 
-fn sync_open_newtabs(tabs: &HashMap<u64, Tab>, storage: &Storage, wp_version: u64) {
+fn effective_wallpaper_tint(storage: &Storage) -> (String, bool) {
+    if !storage.data.theme_color.is_empty() {
+        return (storage.data.theme_color.clone(), false);
+    }
+    match storage.data.accent_mode.as_str() {
+        "custom" => (storage.data.accent_color.clone(), false),
+        "off" => (String::new(), true),
+        _ => (String::new(), false),
+    }
+}
+
+fn sync_open_newtabs(tabs: &HashMap<u64, Tab>, storage: &Storage, wp_version: u64, has_custom_wp: bool) {
     let motion = if storage.data.reduced_motion { "reduced" } else { "full" };
     let cfg_json = serde_json::to_string(&storage.data.home_config).unwrap_or_else(|_| "{}".to_string());
+    let (tint_hex, mono) = effective_wallpaper_tint(storage);
+    let tint_json = serde_json::to_string(&tint_hex).unwrap_or_else(|_| "\"\"".to_string());
     let script = format!(
         "document.documentElement.dataset.motion='{motion}';\
-         window.__HOME_SYNC__ && window.__HOME_SYNC__({cfg_json}, {wp_version});"
+         window.__HOME_SYNC__ && window.__HOME_SYNC__({cfg_json}, {wp_version}, {has_custom_wp}, {tint_json}, {mono});"
     );
     for tab in tabs.values() {
         if is_newtab_url(&tab.url) {
@@ -720,6 +739,7 @@ fn sync_panel(
         accent_mode: storage.data.accent_mode.clone(),
         accent_color: storage.data.accent_color.clone(),
         wallpaper_accent_color: storage.data.wallpaper_accent_color.clone(),
+        pin_chrome: storage.data.pin_chrome,
         reduced_motion: storage.data.reduced_motion,
         home_config: storage.data.home_config.clone(),
         has_custom_wallpaper: media.has_custom_wp,
@@ -1176,10 +1196,13 @@ fn build_tab(
             let snap = nt_proto.lock().map(|g| g.clone()).unwrap_or(SharedNewtabData {
                 home_config: HomeConfig::default(),
                 reduced_motion: false,
+                has_custom_wp: false,
+                theme_tint_hex: String::new(),
+                monochrome_tint: false,
             });
             let cfg_json = serde_json::to_string(&snap.home_config).unwrap_or_else(|_| "{}".to_string());
             let ver = media_proto.lock().map(|g| g.wp_version).unwrap_or(0);
-            let html = ui::render_newtab_html(&cfg_json, snap.reduced_motion, ver);
+            let html = ui::render_newtab_html(&cfg_json, snap.reduced_motion, ver, snap.has_custom_wp, &snap.theme_tint_hex, snap.monochrome_tint);
             Response::builder()
                 .status(StatusCode::OK)
                 .header("Content-Type", HeaderValue::from_static("text/html; charset=utf-8"))
@@ -1254,9 +1277,14 @@ fn main() {
     );
     let downloader = Downloader::new(&storage.data_dir, &storage.data.download_dir);
     let media = Arc::new(Mutex::new(MediaAssets::from_storage(&storage)));
+    let (init_tint, init_mono) = effective_wallpaper_tint(&storage);
+    let init_custom_wp = media.lock().map(|g| g.has_custom_wp).unwrap_or(false);
     let newtab_data = Arc::new(Mutex::new(SharedNewtabData {
         home_config: storage.data.home_config.clone(),
         reduced_motion: storage.data.reduced_motion,
+        has_custom_wp: init_custom_wp,
+        theme_tint_hex: init_tint,
+        monochrome_tint: init_mono,
     }));
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -1401,10 +1429,14 @@ fn main() {
     tab_order.push(first_id);
     let mut active_tab_id = first_id;
 
-    let refresh_newtab_shared = |storage: &Storage, nt: &Arc<Mutex<SharedNewtabData>>| {
+    let refresh_newtab_shared = |storage: &Storage, nt: &Arc<Mutex<SharedNewtabData>>, custom_wp: bool| {
+        let (tint, mono) = effective_wallpaper_tint(storage);
         if let Ok(mut g) = nt.lock() {
             g.home_config = storage.data.home_config.clone();
             g.reduced_motion = storage.data.reduced_motion;
+            g.has_custom_wp = custom_wp;
+            g.theme_tint_hex = tint;
+            g.monochrome_tint = mono;
         }
     };
 
@@ -1512,6 +1544,7 @@ fn main() {
                                 }
                                 "home" => { open_panel = Some(SidePanel::Home); need_panel = true; }
                                 "settings" => { open_panel = Some(SidePanel::Settings); need_panel = true; }
+                                "toggle_pin_chrome" => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetPinChrome { enabled: !storage.data.pin_chrome })); }
                                 "toggle_sidebar_side" => {
                                     storage.data.sidebar_side = if storage.data.sidebar_side == "right" {
                                         "left".to_string()
@@ -1842,6 +1875,9 @@ fn main() {
                             };
                             storage.data.theme_color = clean;
                             let _ = storage.save();
+                            let (v, custom) = media.lock().map(|g| (g.wp_version, g.has_custom_wp)).unwrap_or((0, false));
+                            refresh_newtab_shared(&storage, &newtab_data, custom);
+                            sync_open_newtabs(&tabs, &storage, v, custom);
                             need_chrome = true; need_panel = true; need_layout = true;
                             let list = cached_extensions.lock().map(|g| g.clone()).unwrap_or_default();
                             sync_open_ext_pages(&tabs, &adblock, &downloader, &storage, &extensions_dir, &list);
@@ -1882,6 +1918,9 @@ fn main() {
                             let clean = match mode.as_str() { "custom" => "custom", "off" => "off", _ => "wallpaper" };
                             storage.data.accent_mode = clean.to_string();
                             let _ = storage.save();
+                            let (v, custom) = media.lock().map(|g| (g.wp_version, g.has_custom_wp)).unwrap_or((0, false));
+                            refresh_newtab_shared(&storage, &newtab_data, custom);
+                            sync_open_newtabs(&tabs, &storage, v, custom);
                             need_panel = true;
                             let list = cached_extensions.lock().map(|g| g.clone()).unwrap_or_default();
                             sync_open_ext_pages(&tabs, &adblock, &downloader, &storage, &extensions_dir, &list);
@@ -1890,10 +1929,22 @@ fn main() {
                             if color.starts_with('#') && color.len() == 7 {
                                 storage.data.accent_color = color;
                                 let _ = storage.save();
+                                let (v, custom) = media.lock().map(|g| (g.wp_version, g.has_custom_wp)).unwrap_or((0, false));
+                                refresh_newtab_shared(&storage, &newtab_data, custom);
+                                sync_open_newtabs(&tabs, &storage, v, custom);
                                 need_panel = true;
                                 let list = cached_extensions.lock().map(|g| g.clone()).unwrap_or_default();
                                 sync_open_ext_pages(&tabs, &adblock, &downloader, &storage, &extensions_dir, &list);
                             }
+                        }
+                        PanelMsg::SetPinChrome { enabled } => {
+                            storage.data.pin_chrome = enabled;
+                            let _ = storage.save();
+                            if enabled {
+                                topbar_visible = true;
+                                winctl_visible = true;
+                            }
+                            need_chrome = true; need_panel = true; need_layout = true;
                         }
                         PanelMsg::SetWallpaperAccent { color } => {
                             if color.starts_with('#') && color.len() == 7 && storage.data.wallpaper_accent_color != color {
@@ -1906,9 +1957,9 @@ fn main() {
                         }
                         PanelMsg::SetReducedMotion { enabled } => {
                             storage.data.reduced_motion = enabled; let _ = storage.save();
-                            refresh_newtab_shared(&storage, &newtab_data);
-                            let v = media.lock().map(|g| g.wp_version).unwrap_or(0);
-                            sync_open_newtabs(&tabs, &storage, v);
+                            let (v, custom) = media.lock().map(|g| (g.wp_version, g.has_custom_wp)).unwrap_or((0, false));
+                            refresh_newtab_shared(&storage, &newtab_data, custom);
+                            sync_open_newtabs(&tabs, &storage, v, custom);
                             need_chrome = true; need_panel = true;
                         }
                         PanelMsg::SetCustomWallpaper { ext, data_b64 } => {
@@ -1920,7 +1971,8 @@ fn main() {
                                     if let Ok(mut g) = media.lock() {
                                         g.wp_version = g.wp_version.wrapping_add(1);
                                         g.wp_bytes = Arc::new(bytes); g.wp_mime = mime; g.has_custom_wp = true;
-                                        sync_open_newtabs(&tabs, &storage, g.wp_version);
+                                        refresh_newtab_shared(&storage, &newtab_data, true);
+                                        sync_open_newtabs(&tabs, &storage, g.wp_version, true);
                                     }
                                     need_panel = true;
                                 }
@@ -1931,37 +1983,38 @@ fn main() {
                             if let Ok(mut g) = media.lock() {
                                 g.wp_version = g.wp_version.wrapping_add(1);
                                 g.wp_bytes = Arc::new(WALLPAPER_JPG.to_vec()); g.wp_mime = "image/jpeg"; g.has_custom_wp = false;
-                                sync_open_newtabs(&tabs, &storage, g.wp_version);
+                                refresh_newtab_shared(&storage, &newtab_data, false);
+                                sync_open_newtabs(&tabs, &storage, g.wp_version, false);
                             }
                             need_panel = true;
                         }
                         PanelMsg::UpdateHomeConfig { patch } => {
                             apply_home_patch(&mut storage.data.home_config, patch);
                             let _ = storage.save();
-                            refresh_newtab_shared(&storage, &newtab_data);
-                            let v = media.lock().map(|g| g.wp_version).unwrap_or(0);
-                            sync_open_newtabs(&tabs, &storage, v);
+                            let (v, custom) = media.lock().map(|g| (g.wp_version, g.has_custom_wp)).unwrap_or((0, false));
+                            refresh_newtab_shared(&storage, &newtab_data, custom);
+                            sync_open_newtabs(&tabs, &storage, v, custom);
                             need_panel = true;
                         }
                         PanelMsg::AddHomeShortcut { title, url, color } => {
                             storage.add_home_shortcut(&title, &url, &color);
-                            refresh_newtab_shared(&storage, &newtab_data);
-                            let v = media.lock().map(|g| g.wp_version).unwrap_or(0);
-                            sync_open_newtabs(&tabs, &storage, v);
+                            let (v, custom) = media.lock().map(|g| (g.wp_version, g.has_custom_wp)).unwrap_or((0, false));
+                            refresh_newtab_shared(&storage, &newtab_data, custom);
+                            sync_open_newtabs(&tabs, &storage, v, custom);
                             need_panel = true;
                         }
                         PanelMsg::RemoveHomeShortcut { url } => {
                             storage.remove_home_shortcut(&url);
-                            refresh_newtab_shared(&storage, &newtab_data);
-                            let v = media.lock().map(|g| g.wp_version).unwrap_or(0);
-                            sync_open_newtabs(&tabs, &storage, v);
+                            let (v, custom) = media.lock().map(|g| (g.wp_version, g.has_custom_wp)).unwrap_or((0, false));
+                            refresh_newtab_shared(&storage, &newtab_data, custom);
+                            sync_open_newtabs(&tabs, &storage, v, custom);
                             need_panel = true;
                         }
                         PanelMsg::ResetHomeShortcuts => {
                             storage.reset_home_shortcuts();
-                            refresh_newtab_shared(&storage, &newtab_data);
-                            let v = media.lock().map(|g| g.wp_version).unwrap_or(0);
-                            sync_open_newtabs(&tabs, &storage, v);
+                            let (v, custom) = media.lock().map(|g| (g.wp_version, g.has_custom_wp)).unwrap_or((0, false));
+                            refresh_newtab_shared(&storage, &newtab_data, custom);
+                            sync_open_newtabs(&tabs, &storage, v, custom);
                             need_panel = true;
                         }
                         PanelMsg::InstallDlTools => {
@@ -2041,7 +2094,8 @@ fn main() {
                         ContentMsg::SetClock24h { enabled } => {
                             storage.data.home_config.clock_24h = enabled;
                             let _ = storage.save();
-                            refresh_newtab_shared(&storage, &newtab_data);
+                            let custom = media.lock().map(|g| g.has_custom_wp).unwrap_or(false);
+                            refresh_newtab_shared(&storage, &newtab_data, custom);
                             need_panel = true;
                         }
                         ContentMsg::CompleteOnboarding => {
@@ -2198,7 +2252,7 @@ fn main() {
 
         // Smooth CSS-driven open/close with delayed hide so OUT animations finish cleanly!
         let now = Instant::now();
-        let topbar_want = (topbar_visible || topbar_focused) && !is_fullscreen;
+        let topbar_want = (storage.data.pin_chrome || topbar_visible || topbar_focused) && !is_fullscreen;
         if topbar_want != topbar_open_sent {
             topbar_open_sent = topbar_want;
             if topbar_want {
@@ -2222,7 +2276,7 @@ fn main() {
             }
         }
 
-        let winctl_want = (winctl_visible || menu_open || open_panel.is_some()) && !is_fullscreen;
+        let winctl_want = (storage.data.pin_chrome || winctl_visible || menu_open || open_panel.is_some()) && !is_fullscreen;
         if winctl_want != winctl_open_sent {
             winctl_open_sent = winctl_want;
             if winctl_want {

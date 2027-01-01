@@ -31,15 +31,27 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
   .sidebar {
     position: relative; width: 100%; height: 100%;
     display: flex; flex-direction: column;
-    padding: 16px 10px 10px 10px;
+    padding: 8px 10px 10px 10px;
     background: var(--bg);
     border-right: 1px solid var(--border);
   }
   html[data-side="right"] .sidebar { border-right: 0; border-left: 1px solid var(--border); }
 
+  .top-grab {
+    display: flex; align-items: center; justify-content: center;
+    height: 16px; flex-shrink: 0; cursor: grab; margin-bottom: 2px;
+  }
+  .top-grab:active { cursor: grabbing; }
+  .top-grab-bar {
+    width: 34px; height: 4px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    transition: background 140ms var(--ease), width 140ms var(--ease);
+  }
+  .top-grab:hover .top-grab-bar { background: rgba(255, 255, 255, 0.34); width: 42px; }
+
   .ws-row {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 6px 6px 8px 6px;
+    padding: 4px 6px 8px 6px;
     font-size: 12px; color: var(--text); font-weight: 600;
     letter-spacing: -0.01em; flex-shrink: 0; cursor: grab;
   }
@@ -56,9 +68,8 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
 
   .tabs-wrap {
     flex: 1; min-height: 40px; overflow-y: auto; overflow-x: hidden;
-    display: flex; flex-direction: column; gap: 3px; scrollbar-width: none; cursor: grab;
+    display: flex; flex-direction: column; gap: 3px; scrollbar-width: none;
   }
-  .tabs-wrap:active { cursor: grabbing; }
   .tabs-wrap::-webkit-scrollbar { display: none; }
 
   .tab {
@@ -92,8 +103,7 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
   }
   .new-tab-row:hover { background: var(--surface); color: #fff; }
 
-  .footer { height: 30px; flex-shrink: 0; margin-top: 6px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px; cursor: grab; }
-  .footer:active { cursor: grabbing; }
+  .footer { height: 30px; flex-shrink: 0; margin-top: 6px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px; }
   .foot-btn {
     width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent;
     color: var(--text-2); display: grid; place-items: center; cursor: pointer;
@@ -114,6 +124,7 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
 </head>
 <body>
 <div class="sidebar">
+  <div class="top-grab" id="drag-top" title="Drag to move window"><div class="top-grab-bar"></div></div>
   <div class="ws-row" id="drag-ws" title="Drag to move window"><div class="ws-brand"><span>Sequoia</span></div></div>
   <div class="divider-row"><div class="divider-line"></div><button class="clear-btn" id="clear-tabs-btn" title="Close other tabs">Clear</button></div>
   <div class="tabs-wrap" id="tabs-wrap"></div>
@@ -153,7 +164,7 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
   resizeHandle.addEventListener('pointerup', stopResize);
   resizeHandle.addEventListener('pointercancel', stopResize);
 
-  for (const el of [document.getElementById('drag-ws'), document.getElementById('drag-foot'), tabsWrap]) {
+  for (const el of [document.getElementById('drag-top'), document.getElementById('drag-ws')]) {
     el.addEventListener('mousedown', (e) => { if (e.button === 0 && !e.target.closest('[data-nodrag], button, .tab, .new-tab-row')) send({ type: 'window_drag' }); });
     el.addEventListener('dblclick', (e) => { if (!e.target.closest('[data-nodrag], button, .tab, .new-tab-row')) send({ type: 'window_toggle_maximize' }); });
   }
@@ -870,6 +881,7 @@ pub const MENU_HTML: &str = r####"<!DOCTYPE html>
     <button class="mitem" data-act="bookmarks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Bookmarks</span><span class="meta">Ctrl+B</span></button>
     <button class="mitem" data-act="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg><span>History</span><span class="meta">Ctrl+H</span></button>
     <div class="sep"></div>
+    <button class="mitem" data-act="toggle_pin_chrome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg><span id="pin-label">Always Show Top Bar</span></button>
     <button class="mitem" data-act="toggle_sidebar_side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg><span id="side-label">Move Sidebar to Right</span></button>
     <button class="mitem" data-act="toggle_sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg><span id="sb-label">Hide Sidebar</span><span class="meta">Ctrl+\</span></button>
     <button class="mitem" data-act="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search Bar</span><span class="meta">Ctrl+L</span></button>
@@ -893,6 +905,7 @@ pub const MENU_HTML: &str = r####"<!DOCTYPE html>
       root.setProperty('--border', `hsla(${Math.round(h)}, ${bs}%, 72%, 0.22)`);
     }
     document.getElementById('shield-cnt').textContent = s.blocked_count > 99 ? '99+' : String(s.blocked_count || 0);
+    document.getElementById('pin-label').textContent = s.pin_chrome ? 'Auto-Hide Top Bar' : 'Always Show Top Bar';
     document.getElementById('sb-label').textContent = s.sidebar_collapsed ? 'Show Sidebar' : 'Hide Sidebar';
     document.getElementById('side-label').textContent = s.sidebar_side === 'right' ? 'Move Sidebar to Left' : 'Move Sidebar to Right';
   };
@@ -1499,6 +1512,7 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
             <div class="engine-grid">${engines.map(([id, l]) => `<button class="engine-btn ${state.search_engine === id ? 'active' : ''}" data-engine="${id}">${l}</button>`).join('')}</div>
           </div>
           <div class="card">
+            <div class="setting-row"><div><div class="setting-label">Always Show Search &amp; Controls</div><div class="setting-desc">Keep the search bar and window buttons visible permanently.</div></div><button class="switch accent ${state.pin_chrome ? 'on' : ''}" id="pin-chrome-toggle"></button></div>
             <div class="setting-row"><div><div class="setting-label">Reduced Motion</div><div class="setting-desc">Turns off slide &amp; reveal animations.</div></div><button class="switch accent ${state.reduced_motion ? 'on' : ''}" id="motion-toggle"></button></div>
             <div class="setting-row"><div><div class="setting-label">DRM Streaming Ready</div><div class="setting-desc">PlayReady / Widevine for Netflix &amp; Udemy.</div></div><span class="chip" style="color:#4ade80;">Active</span></div>
           </div>
@@ -1529,6 +1543,7 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     contentEl.querySelectorAll('[data-acolor]').forEach(b => b.addEventListener('click', () => send({ type: 'set_accent_color', color: b.dataset.acolor })));
     const cp = document.getElementById('accent-custom-pick'); if (cp) cp.addEventListener('input', (e) => send({ type: 'set_accent_color', color: e.target.value }));
     contentEl.querySelectorAll('.side-btn[data-side]').forEach(b => b.addEventListener('click', () => send({ type: 'set_sidebar_side', side: b.dataset.side })));
+    document.getElementById('pin-chrome-toggle').addEventListener('click', () => send({ type: 'set_pin_chrome', enabled: !state.pin_chrome }));
     document.getElementById('motion-toggle').addEventListener('click', () => send({ type: 'set_reduced_motion', enabled: !state.reduced_motion }));
     contentEl.querySelectorAll('.engine-btn').forEach(b => b.addEventListener('click', () => send({ type: 'set_search_engine', engine: b.dataset.engine })));
   }
@@ -1644,8 +1659,18 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
 "####;
 
 /// Clean, ultra-fast Sequoia New Tab / Home Page (no floating Customize button — customize via Settings!).
-pub fn render_newtab_html(home_config_json: &str, reduced_motion: bool, wallpaper_version: u64) -> String {
+pub fn render_newtab_html(
+    home_config_json: &str,
+    reduced_motion: bool,
+    wallpaper_version: u64,
+    has_custom_wp: bool,
+    theme_tint_hex: &str,
+    monochrome_tint: bool,
+) -> String {
     let motion_attr = if reduced_motion { "reduced" } else { "full" };
+    let tint_js = serde_json::to_string(theme_tint_hex).unwrap_or_else(|_| "\"\"".to_string());
+    let custom_js = if has_custom_wp { "true" } else { "false" };
+    let mono_js = if monochrome_tint { "true" } else { "false" };
     format!(
         r####"<!DOCTYPE html>
 <html lang="en" data-motion="{motion_attr}">
@@ -1661,21 +1686,27 @@ pub fn render_newtab_html(home_config_json: &str, reduced_motion: bool, wallpape
     -webkit-font-smoothing: antialiased;
   }}
   .wallpaper {{
-    position: fixed; inset: 0; z-index: 0;
+    position: fixed; inset: -12px; z-index: 0;
     background: url("/wallpaper.img?v={wallpaper_version}") center center / cover no-repeat;
+    transition: filter 320ms ease;
   }}
-  .dim {{ position: fixed; inset: 0; z-index: 1; background: #000; opacity: 0; pointer-events: none; transition: opacity 200ms ease; }}
+  .wp-tint {{
+    position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    mix-blend-mode: soft-light; opacity: 0; transition: background 320ms ease, opacity 320ms ease;
+  }}
+  .dim {{ position: fixed; inset: 0; z-index: 2; background: #000; opacity: 0; pointer-events: none; transition: opacity 200ms ease; }}
   .stage {{
-    position: relative; z-index: 2; width: 100%; height: 100%;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 24px; padding: 32px;
+    position: relative; z-index: 3; width: 100%; height: 100%;
+    display: grid; grid-template-rows: 1fr auto 1fr; align-items: center; justify-items: center;
+    padding: 32px; gap: 22px;
   }}
   .greeting {{
+    align-self: end;
     font-size: clamp(16px, 2vw, 24px); font-weight: 500; letter-spacing: -0.01em;
     color: rgba(255,255,255,0.94); text-shadow: 0 2px 14px rgba(0,0,0,0.45);
     display: none;
   }}
-  .clock-wrap {{ display: flex; flex-direction: column; align-items: center; gap: 10px; }}
+  .clock-wrap {{ grid-row: 2; display: flex; flex-direction: column; align-items: center; gap: 10px; }}
   .clock-pill {{
     display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
     padding: clamp(18px, 2.8vw, 34px) clamp(38px, 5.8vw, 72px);
@@ -1702,6 +1733,7 @@ pub fn render_newtab_html(home_config_json: &str, reduced_motion: bool, wallpape
     display: none;
   }}
   .shortcuts {{
+    grid-row: 3; align-self: start;
     display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
     gap: 10px; max-width: 760px;
   }}
@@ -1722,6 +1754,7 @@ pub fn render_newtab_html(home_config_json: &str, reduced_motion: bool, wallpape
 </head>
 <body>
 <div class="wallpaper" id="wp"></div>
+<div class="wp-tint" id="wp-tint"></div>
 <div class="dim" id="dim"></div>
 <div class="stage">
   <div class="greeting" id="greeting"></div>
@@ -1736,6 +1769,11 @@ pub fn render_newtab_html(home_config_json: &str, reduced_motion: bool, wallpape
 <script>
   const send = (p) => {{ try {{ window.ipc && window.ipc.postMessage(JSON.stringify(p)); }} catch (_) {{}} }};
   let cfg = {home_config_json};
+  let isCustomWp = {custom_js};
+  let tintHex = {tint_js};
+  let monoTint = {mono_js};
+  const wpEl = document.getElementById('wp');
+  const tintEl = document.getElementById('wp-tint');
   const clockWrap = document.getElementById('clock-wrap');
   const clockPill = document.getElementById('clock-pill');
   const clockEl = document.getElementById('clock');
@@ -1804,9 +1842,59 @@ pub fn render_newtab_html(home_config_json: &str, reduced_motion: bool, wallpape
     tick();
   }}
 
-  window.__SET_WALLPAPER__ = (ver) => {{ document.getElementById('wp').style.backgroundImage = `url("/wallpaper.img?v=${{ver}}")`; }};
-  window.__HOME_SYNC__ = (nextCfg, wpVer) => {{ cfg = nextCfg; if (typeof wpVer === 'number') window.__SET_WALLPAPER__(wpVer); applyConfig(); }};
+  function applyWallpaperTint() {{
+    if (isCustomWp) {{
+      wpEl.style.filter = 'none';
+      tintEl.style.opacity = '0';
+      return;
+    }}
+    if (monoTint && !tintHex) {{
+      wpEl.style.filter = 'saturate(0.08) brightness(0.90)';
+      tintEl.style.opacity = '0';
+      return;
+    }}
+    if (!tintHex || tintHex.length !== 7 || tintHex[0] !== '#') {{
+      wpEl.style.filter = 'none';
+      tintEl.style.opacity = '0';
+      return;
+    }}
+    const n = parseInt(tintHex.slice(1), 16);
+    const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
+    let h = 218, s = 0;
+    if (d > 0.0001) {{
+      s = d / (1 - Math.abs(2 * l - 1));
+      h = max === r ? ((g - b) / d + (g < b ? 6 : 0)) * 60 : max === g ? ((b - r) / d + 2) * 60 : ((r - g) / d + 4) * 60;
+    }}
+    if (s < 0.08) {{
+      wpEl.style.filter = 'saturate(0.08) brightness(0.90)';
+      tintEl.style.opacity = '0';
+      return;
+    }}
+    // Default abstract blue wallpaper sits around hue 218°
+    const delta = Math.round(h - 218);
+    const sat = (0.78 + Math.min(0.65, s * 0.72)).toFixed(2);
+    wpEl.style.filter = `hue-rotate(${{delta}}deg) saturate(${{sat}})`;
+    tintEl.style.background = `radial-gradient(75% 75% at 50% 45%, ${{tintHex}}55 0%, transparent 75%)`;
+    tintEl.style.opacity = '0.45';
+  }}
 
+  window.__SET_WALLPAPER__ = (ver, customFlag) => {{
+    if (typeof customFlag === 'boolean') isCustomWp = customFlag;
+    wpEl.style.backgroundImage = `url("/wallpaper.img?v=${{ver}}")`;
+    applyWallpaperTint();
+  }};
+  window.__HOME_SYNC__ = (nextCfg, wpVer, customFlag, nextTint, nextMono) => {{
+    cfg = nextCfg;
+    if (typeof customFlag === 'boolean') isCustomWp = customFlag;
+    if (typeof nextTint === 'string') tintHex = nextTint;
+    if (typeof nextMono === 'boolean') monoTint = nextMono;
+    if (typeof wpVer === 'number') window.__SET_WALLPAPER__(wpVer, isCustomWp);
+    applyConfig();
+    applyWallpaperTint();
+  }};
+
+  applyWallpaperTint();
   applyConfig();
   setInterval(tick, 1000);
 </script>

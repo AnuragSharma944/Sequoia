@@ -106,6 +106,8 @@ pub struct PersistedData {
     #[serde(default)]
     pub download_dir: String, // "" = default Downloads\Sequoia
     #[serde(default)]
+    pub pin_chrome: bool, // true = keep search bar + window controls permanently visible
+    #[serde(default)]
     pub dismissed_suggestions: Vec<String>,
     #[serde(default = "default_accent_mode")]
     pub accent_mode: String, // "wallpaper" | "custom" | "off"
@@ -189,6 +191,7 @@ impl Default for PersistedData {
             onboarding_done: false,
             theme_color: String::new(),
             download_dir: String::new(),
+            pin_chrome: false,
             dismissed_suggestions: Vec::new(),
             accent_mode: "wallpaper".to_string(),
             accent_color: "#3b82f6".to_string(),
