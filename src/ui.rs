@@ -461,7 +461,7 @@ pub const TOPBAR_HTML: &str = r####"<!DOCTYPE html>
   const urlStatus = document.getElementById('url-status');
   const ytDlBtn = document.getElementById('yt-dl-btn');
 
-  let state = null, currentFullUrl = '', suggestions = [], selIdx = -1, queryTimer = null;
+  let state = null, currentFullUrl = '', suggestions = [], selIdx = -1, queryTimer = null, allowEditFocus = false;
 
   const PRETTY_HOSTS = {
     'youtube.com': 'YouTube.com', 'youtu.be': 'YouTube.com', 'music.youtube.com': 'YouTube Music',
@@ -480,7 +480,11 @@ pub const TOPBAR_HTML: &str = r####"<!DOCTYPE html>
     try {
       const u = new URL(raw);
       const host = u.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+      const path = (u.pathname || '').toLowerCase();
       if (host === 'rustbrowser.localhost') return '';
+      if (host.startsWith('maps.google.') || ((host === 'google.com' || /^google\.[a-z.]+$/.test(host)) && (path === '/maps' || path.startsWith('/maps/')))) {
+        return 'Maps.google.com';
+      }
       if (PRETTY_HOSTS[host]) return PRETTY_HOSTS[host];
       const parts = host.split('.');
       if (parts.length >= 2) {
@@ -555,22 +559,36 @@ pub const TOPBAR_HTML: &str = r####"<!DOCTYPE html>
   function updateSelHighlight() {
     recsEl.querySelectorAll('.rec-row').forEach((r, idx) => r.classList.toggle('selected', idx === selIdx));
   }
-  function goTo(inputVal) {
+  function clearAddressFocus() {
+    allowEditFocus = false;
     clearTimeout(queryTimer);
     suggestions = []; selIdx = -1; recsWrap.classList.remove('has-items');
     send({ type: 'close_suggestions' });
-    send({ type: 'navigate', input: inputVal });
+    try { addressInput.setSelectionRange(0, 0); } catch (_) {}
     addressInput.blur();
+    try { window.getSelection()?.removeAllRanges(); } catch (_) {}
+    addressInput.value = generalizeUrl(currentFullUrl);
     send({ type: 'topbar_focus', focused: false });
+  }
+  function goTo(inputVal) {
+    send({ type: 'navigate', input: inputVal });
+    clearAddressFocus();
     send({ type: 'hide_topbar' });
   }
 
   window.__TOPBAR_SET_OPEN__ = (open) => {
     document.documentElement.dataset.open = open ? 'true' : 'false';
-    if (!open) recsWrap.classList.remove('has-items');
+    if (!open) {
+      clearAddressFocus();
+    } else if (!allowEditFocus) {
+      try { addressInput.setSelectionRange(0, 0); } catch (_) {}
+      addressInput.blur();
+      try { window.getSelection()?.removeAllRanges(); } catch (_) {}
+      addressInput.value = generalizeUrl(currentFullUrl);
+    }
   };
   window.__TOPBAR_SUGGESTIONS__ = (list) => {
-    if (document.activeElement !== addressInput) return;
+    if (!allowEditFocus || document.activeElement !== addressInput) return;
     renderSuggestions(list);
   };
 
@@ -583,13 +601,22 @@ pub const TOPBAR_HTML: &str = r####"<!DOCTYPE html>
   ytDlBtn.addEventListener('click', () => send({ type: 'toggle_panel', panel: 'extensions' }));
   starBtn.addEventListener('click', () => send({ type: 'toggle_bookmark' }));
   shieldBtn.addEventListener('click', () => send({ type: 'toggle_panel', panel: 'adblock' }));
+  addressInput.addEventListener('mousedown', () => { allowEditFocus = true; });
   document.querySelector('.pill-top').addEventListener('mousedown', (e) => {
     if (e.target.closest('button, input')) return;
     e.preventDefault();
+    allowEditFocus = true;
     addressInput.focus();
   });
 
   addressInput.addEventListener('focus', () => {
+    if (!allowEditFocus) {
+      try { addressInput.setSelectionRange(0, 0); } catch (_) {}
+      addressInput.blur();
+      try { window.getSelection()?.removeAllRanges(); } catch (_) {}
+      addressInput.value = generalizeUrl(currentFullUrl);
+      return;
+    }
     send({ type: 'topbar_focus', focused: true });
     if (currentFullUrl) addressInput.value = currentFullUrl;
     addressInput.select();
@@ -609,10 +636,12 @@ pub const TOPBAR_HTML: &str = r####"<!DOCTYPE html>
     send({ type: 'query_suggestions', query: addressInput.value });
   });
   addressInput.addEventListener('blur', () => {
+    allowEditFocus = false;
     clearTimeout(queryTimer);
     suggestions = []; selIdx = -1; recsWrap.classList.remove('has-items');
     send({ type: 'close_suggestions' });
     send({ type: 'topbar_focus', focused: false });
+    try { window.getSelection()?.removeAllRanges(); } catch (_) {}
     addressInput.value = generalizeUrl(currentFullUrl);
   });
   addressInput.addEventListener('keydown', (e) => {
@@ -626,17 +655,17 @@ pub const TOPBAR_HTML: &str = r####"<!DOCTYPE html>
       else goTo(addressInput.value);
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      clearTimeout(queryTimer);
-      suggestions = []; selIdx = -1; recsWrap.classList.remove('has-items');
-      send({ type: 'close_suggestions' });
-      addressInput.value = generalizeUrl(currentFullUrl);
-      addressInput.blur();
-      send({ type: 'topbar_focus', focused: false });
+      clearAddressFocus();
       send({ type: 'hide_topbar' });
     }
   });
 
-  window.__FOCUS_ADDRESS__ = () => { if (currentFullUrl) addressInput.value = currentFullUrl; addressInput.focus(); addressInput.select(); };
+  window.__FOCUS_ADDRESS__ = () => {
+    allowEditFocus = true;
+    if (currentFullUrl) addressInput.value = currentFullUrl;
+    addressInput.focus();
+    addressInput.select();
+  };
   window.__TOPBAR_SYNC__ = (next) => {
     state = next;
     document.documentElement.dataset.motion = state.reduced_motion ? 'reduced' : 'full';

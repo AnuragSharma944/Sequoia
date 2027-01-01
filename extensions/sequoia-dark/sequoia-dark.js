@@ -45,10 +45,14 @@
   ];
 
   const STYLE_ID = "__sequoia_dark_base_css__";
+  const DYN_STYLE_ID = "__sequoia_dark_dyn_css__";
   const ATTR_BG = "data-sq-bg";
   const ATTR_FG = "data-sq-fg";
   const ATTR_CV = "data-sq-dark-canvas";
   let processed = new WeakSet();
+  let processedSheets = new WeakSet();
+  let dynRules = [];
+  let dynFlushTimer = 0;
   let observer = null;
   let rafId = 0;
   let rescanTimer = 0;
@@ -125,12 +129,41 @@
     ];
   }
 
+  function parseAnyColor(str) {
+    if (!str || str === "transparent" || str === "inherit" || str === "initial" || str === "unset" || str === "currentcolor") return null;
+    const rgba = parseRgba(str);
+    if (rgba) return rgba;
+    const s = str.trim().toLowerCase();
+    if (s === "white") return { r: 255, g: 255, b: 255, a: 1 };
+    if (s === "black") return { r: 0, g: 0, b: 0, a: 1 };
+    if (s.startsWith("#")) {
+      const hex = s.slice(1);
+      if (hex.length === 3 || hex.length === 4) {
+        return {
+          r: parseInt(hex[0] + hex[0], 16),
+          g: parseInt(hex[1] + hex[1], 16),
+          b: parseInt(hex[2] + hex[2], 16),
+          a: hex.length === 4 ? parseInt(hex[3] + hex[3], 16) / 255 : 1,
+        };
+      }
+      if (hex.length === 6 || hex.length === 8) {
+        return {
+          r: parseInt(hex.slice(0, 2), 16),
+          g: parseInt(hex.slice(2, 4), 16),
+          b: parseInt(hex.slice(4, 6), 16),
+          a: hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1,
+        };
+      }
+    }
+    return null;
+  }
+
   function darkBgFor(c, isRoot) {
     const st = colorStats(c);
     // Preserve saturated brand/colored backgrounds (buttons, banners, badges, alerts)!
-    if (st.s > 0.19 || c.a < 0.08) return null;
-    // Only remap light neutrals (white, off-white, pale gray)
-    if (st.lum < 0.68) return null;
+    if (st.s > 0.25 || c.a < 0.08) return null;
+    // Remap light & pale neutral grays (catches Google Maps #fff, #f8f9fa, #f1f3f4, #e8eaed, #dadce0)
+    if (st.lum < 0.60) return null;
 
     let tier = 0;
     if (isRoot) tier = 0;
@@ -211,12 +244,12 @@
       html[data-sequoia-dark="on"] svg image {
         filter: none !important;
       }
-      /* Cool slate-dark hue-preserving transform for bright map canvases (no brownish mud!) */
+      /* Cool charcoal-slate Dark Reader-grade transform for bright map canvases (no brownish mud!) */
       html[data-sequoia-dark="on"] canvas[${ATTR_CV}="1"],
       html[data-sequoia-dark="on"] img[data-sq-dark-tile="1"],
       html[data-sequoia-dark="on"] .leaflet-tile-pane,
       html[data-sequoia-dark="on"] .gm-style .gm-style-mtc + div img {
-        filter: invert(0.93) hue-rotate(184deg) saturate(0.42) brightness(0.95) contrast(1.08) !important;
+        filter: invert(0.93) hue-rotate(180deg) saturate(0.34) brightness(0.94) contrast(1.12) !important;
       }
       /* Google Maps light chrome: left rail, search box, white buttons & panels */
       html[data-sequoia-dark="on"][data-sq-map="1"] #omnibox-container,
@@ -241,11 +274,29 @@
       html[data-sequoia-dark="on"][data-sq-map="1"] .S9kvJb,
       html[data-sequoia-dark="on"][data-sq-map="1"] .k7jAl,
       html[data-sequoia-dark="on"][data-sq-map="1"] .e07Vkf,
+      html[data-sequoia-dark="on"][data-sq-map="1"] .id-content-container,
+      html[data-sequoia-dark="on"][data-sq-map="1"] [data-sq-map-rail="1"],
+      html[data-sequoia-dark="on"][data-sq-map="1"] ul[role="list"],
       html[data-sequoia-dark="on"][data-sq-map="1"] div[role="navigation"] {
         background: #151821 !important;
         background-color: #151821 !important;
         color: #e6eaf2 !important;
         border-color: rgba(255, 255, 255, 0.08) !important;
+      }
+      html[data-sequoia-dark="on"][data-sq-map="1"] [data-sq-map-rail="1"] button,
+      html[data-sequoia-dark="on"][data-sq-map="1"] [data-sq-map-rail="1"] li,
+      html[data-sequoia-dark="on"][data-sq-map="1"] [data-sq-map-rail="1"] div {
+        background-color: transparent !important;
+        color: #cfd6e4 !important;
+      }
+      html[data-sequoia-dark="on"][data-sq-map="1"] [data-sq-map-rail="1"] button:hover {
+        background-color: rgba(255, 255, 255, 0.08) !important;
+        color: #ffffff !important;
+      }
+      html[data-sequoia-dark="on"][data-sq-map="1"] [data-sq-map-rail="1"] svg,
+      html[data-sequoia-dark="on"][data-sq-map="1"] [data-sq-map-rail="1"] span {
+        color: #cfd6e4 !important;
+        fill: #cfd6e4 !important;
       }
       html[data-sequoia-dark="on"][data-sq-map="1"] #searchboxinput,
       html[data-sequoia-dark="on"][data-sq-map="1"] input[name="q"] {
@@ -378,6 +429,130 @@
           img.setAttribute("data-sq-dark-tile", "1");
         }
       });
+      // Semantic left-rail detection (zero dependence on Google Maps obfuscated class names!)
+      document.querySelectorAll("button, a, div, ul, nav, aside").forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.left <= 6 && r.width >= 36 && r.width <= 96 && r.height >= window.innerHeight * 0.45) {
+          el.setAttribute("data-sq-map-rail", "1");
+          el.style.setProperty("background-color", "#151821", "important");
+          return;
+        }
+        if (el.tagName === "BUTTON") {
+          const txt = ((el.innerText || el.getAttribute("aria-label") || "")).trim();
+          if (r.left <= 18 && r.width <= 110 && /^(Saved|Recents|Get app|Contribute|Menu)$/i.test(txt)) {
+            let p = el.parentElement;
+            for (let depth = 0; depth < 3 && p && p !== document.body; depth++) {
+              const pr = p.getBoundingClientRect();
+              if (pr.left <= 8 && pr.width >= 40 && pr.width <= 104 && pr.height >= 260) {
+                p.setAttribute("data-sq-map-rail", "1");
+                p.style.setProperty("background-color", "#151821", "important");
+                break;
+              }
+              p = p.parentElement;
+            }
+          }
+        }
+      });
+    }
+    rewriteStylesheets();
+  }
+
+  // Dark Reader-style CSS stylesheet rewriter: catches ::before/::after, :hover, obfuscated classes & dynamic panels!
+  function walkCssRules(rules, out) {
+    if (!rules) return;
+    for (let i = 0; i < rules.length; i++) {
+      const rule = rules[i];
+      if (!rule) continue;
+      if (rule.cssRules) {
+        if (rule.constructor && rule.constructor.name === "CSSMediaRule") {
+          const inner = [];
+          walkCssRules(rule.cssRules, inner);
+          if (inner.length) out.push(`@media ${rule.conditionText} { ${inner.join("\n")} }`);
+        } else {
+          walkCssRules(rule.cssRules, out);
+        }
+        continue;
+      }
+      if (!rule.selectorText || !rule.style) continue;
+      const sel = rule.selectorText;
+      if (sel.includes("data-sequoia-dark") || sel.includes("::selection")) continue;
+
+      const decls = [];
+      const bgVal = rule.style.backgroundColor;
+      if (bgVal) {
+        const c = parseAnyColor(bgVal);
+        if (c) {
+          const next = darkBgFor(c, /^(html|body)$/i.test(sel.trim()));
+          if (next) decls.push(`background-color: ${next} !important`);
+        }
+      }
+      const bgImg = rule.style.backgroundImage;
+      if (bgImg && /gradient\(/i.test(bgImg) && /(#fff|white|rgb\(\s*2[3-5]\d|rgba\(\s*2[3-5]\d)/i.test(bgImg)) {
+        decls.push(`background-image: none !important; background-color: #151821 !important`);
+      }
+      const fgVal = rule.style.color;
+      if (fgVal) {
+        const c = parseAnyColor(fgVal);
+        if (c) {
+          const next = darkTextFor(c);
+          if (next) decls.push(`color: ${next} !important`);
+        }
+      }
+      const bcVal = rule.style.borderColor || rule.style.borderTopColor || rule.style.borderRightColor;
+      if (bcVal) {
+        const c = parseAnyColor(bcVal);
+        if (c) {
+          const next = darkBorderColor(c);
+          if (next) decls.push(`border-color: ${next} !important`);
+        }
+      }
+      if (decls.length) {
+        const prefixed = sel
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((s) => `html[data-sequoia-dark="on"] ${s}`)
+          .join(", ");
+        if (prefixed) out.push(`${prefixed} { ${decls.join("; ")}; }`);
+      }
+    }
+  }
+
+  function flushDynStyle() {
+    dynFlushTimer = 0;
+    if (!active || !document.head || !dynRules.length) return;
+    let st = document.getElementById(DYN_STYLE_ID);
+    if (!st) {
+      st = document.createElement("style");
+      st.id = DYN_STYLE_ID;
+      document.head.appendChild(st);
+    }
+    st.textContent = dynRules.join("\n");
+  }
+
+  function rewriteStylesheets() {
+    if (!active) return;
+    let added = false;
+    const sheets = document.styleSheets;
+    for (let i = 0; i < sheets.length; i++) {
+      const sheet = sheets[i];
+      if (!sheet || processedSheets.has(sheet)) continue;
+      if (sheet.ownerNode && (sheet.ownerNode.id === STYLE_ID || sheet.ownerNode.id === DYN_STYLE_ID)) {
+        processedSheets.add(sheet);
+        continue;
+      }
+      let rules = null;
+      try { rules = sheet.cssRules; } catch (_) { processedSheets.add(sheet); continue; }
+      processedSheets.add(sheet);
+      const chunk = [];
+      walkCssRules(rules, chunk);
+      if (chunk.length) {
+        for (const line of chunk) dynRules.push(line);
+        added = true;
+      }
+    }
+    if (added && !dynFlushTimer) {
+      dynFlushTimer = setTimeout(flushDynStyle, 30);
     }
   }
 
@@ -452,7 +627,7 @@
     if (!active || !root || root.nodeType !== 1) return;
     pendingNodes.add(root);
     const list = root.querySelectorAll ? root.querySelectorAll("*") : [];
-    for (let i = 0; i < list.length && i < 2200; i++) {
+    for (let i = 0; i < list.length; i++) {
       pendingNodes.add(list[i]);
     }
     if (!rafId) rafId = requestAnimationFrame(flushPending);
@@ -483,7 +658,7 @@
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["style", "class"],
+      attributeFilter: ["style", "class", "aria-selected", "hidden"],
     });
     // Periodic gentle canvas check for SPA map/satellite toggles (lightweight!)
     if (!rescanTimer) {
@@ -494,12 +669,17 @@
   function clearChanges() {
     active = false;
     processed = new WeakSet();
+    processedSheets = new WeakSet();
+    dynRules = [];
+    if (dynFlushTimer) { clearTimeout(dynFlushTimer); dynFlushTimer = 0; }
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     if (rescanTimer) { clearInterval(rescanTimer); rescanTimer = 0; }
     pendingNodes.clear();
     if (observer) { observer.disconnect(); observer = null; }
     const s = document.getElementById(STYLE_ID);
     if (s) s.remove();
+    const ds = document.getElementById(DYN_STYLE_ID);
+    if (ds) ds.remove();
     if (document.documentElement) {
       delete document.documentElement.dataset.sequoiaDark;
       delete document.documentElement.dataset.sqMap;
@@ -507,6 +687,7 @@
 
     document.querySelectorAll(`[${ATTR_CV}]`).forEach((el) => el.removeAttribute(ATTR_CV));
     document.querySelectorAll("[data-sq-dark-tile]").forEach((el) => el.removeAttribute("data-sq-dark-tile"));
+    document.querySelectorAll("[data-sq-map-rail]").forEach((el) => el.removeAttribute("data-sq-map-rail"));
 
     document.querySelectorAll(`[${ATTR_BG}]`).forEach((el) => {
       el.style.backgroundColor = el.dataset.sqOrigBg || "";
