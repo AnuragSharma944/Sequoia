@@ -2,6 +2,11 @@
 
 A fast, minimalist dark-mode desktop web browser built in **Rust** using [`wry`](https://github.com/tauri-apps/wry) + [`tao`](https://github.com/tauri-apps/tao) (Microsoft WebView2 on Windows 11).
 
+## Download (Windows 10/11 x64)
+- **[Download Sequoia v0.2.0 (Portable ZIP)](https://github.com/AnuragSharma944/Sequoia/raw/main/releases/Sequoia-v0.2.0-windows-x64.zip)** — Unzip and run `Sequoia.exe` directly (no installation required!).
+- Includes standalone Chrome/Edge/Brave MV3 folders: `SequoiaDark-Extension/` and `VolumeBooster-Extension/`.
+- *Note: Requires Microsoft Edge WebView2 Runtime (pre-installed on Windows 11). If Windows SmartScreen warns on an unsigned app, click **More info → Run anyway**.*
+
 ## Features (v0.2.0)
 - **Zen-style Collapsible Sidebar**: Resizable (`180–420px`), dockable left or right, auto edge-hover peek, and zero clutter.
 - **Floating Search Pill & Controls**: Hover near top-center to reveal with smooth cascading in/out animations. Hover shows the pill; click focuses with centered input, live suggestions with `×` remove, and zero hover popups.
