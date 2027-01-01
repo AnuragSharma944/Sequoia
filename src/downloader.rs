@@ -36,12 +36,13 @@ pub struct DownloaderSnapshot {
 
 pub struct Downloader {
     pub bin_dir: PathBuf,
-    pub output_dir: PathBuf,
+    pub default_output_dir: PathBuf,
     inner: Mutex<DownloaderInner>,
 }
 
 struct DownloaderInner {
     next_id: u64,
+    output_dir: PathBuf,
     yt_dlp_cached: Option<PathBuf>,
     ffmpeg_cached: Option<PathBuf>,
     installing_tools: bool,
@@ -50,21 +51,30 @@ struct DownloaderInner {
 }
 
 impl Downloader {
-    pub fn new(app_data_dir: &Path) -> Arc<Self> {
+    pub fn new(app_data_dir: &Path, custom_output_dir: &str) -> Arc<Self> {
         let bin_dir = app_data_dir.join("bin");
         let _ = std::fs::create_dir_all(&bin_dir);
-        let output_dir = dirs::download_dir()
+        let default_output_dir = dirs::download_dir()
             .unwrap_or_else(|| app_data_dir.to_path_buf())
             .join("Sequoia");
-        let _ = std::fs::create_dir_all(&output_dir);
+        let _ = std::fs::create_dir_all(&default_output_dir);
+
+        let output_dir = if !custom_output_dir.trim().is_empty() {
+            let p = PathBuf::from(custom_output_dir.trim());
+            let _ = std::fs::create_dir_all(&p);
+            if p.is_dir() { p } else { default_output_dir.clone() }
+        } else {
+            default_output_dir.clone()
+        };
 
         let local_yt = bin_dir.join("yt-dlp.exe");
         let local_ff = bin_dir.join("ffmpeg.exe");
         let dl = Arc::new(Self {
             bin_dir,
-            output_dir,
+            default_output_dir,
             inner: Mutex::new(DownloaderInner {
                 next_id: 1,
+                output_dir,
                 yt_dlp_cached: if local_yt.exists() { Some(local_yt) } else { None },
                 ffmpeg_cached: if local_ff.exists() { Some(local_ff) } else { None },
                 installing_tools: false,
@@ -79,6 +89,27 @@ impl Downloader {
             bg.refresh_tools_cache();
         });
         dl
+    }
+
+    pub fn output_dir(&self) -> PathBuf {
+        self.inner
+            .lock()
+            .map(|g| g.output_dir.clone())
+            .unwrap_or_else(|_| self.default_output_dir.clone())
+    }
+
+    pub fn set_output_dir(&self, path: Option<PathBuf>) -> PathBuf {
+        let next = path
+            .filter(|p| {
+                let _ = std::fs::create_dir_all(p);
+                p.is_dir()
+            })
+            .unwrap_or_else(|| self.default_output_dir.clone());
+        let _ = std::fs::create_dir_all(&next);
+        if let Ok(mut g) = self.inner.lock() {
+            g.output_dir = next.clone();
+        }
+        next
     }
 
     pub fn refresh_tools_cache(&self) {
@@ -156,7 +187,7 @@ impl Downloader {
             ffmpeg_ready: local_ff.exists() || guard.ffmpeg_cached.is_some(),
             installing_tools: guard.installing_tools,
             install_status: guard.install_status.clone(),
-            output_dir: self.output_dir.display().to_string(),
+            output_dir: guard.output_dir.display().to_string(),
             items: guard.items.clone(),
         }
     }
@@ -253,6 +284,7 @@ impl Downloader {
             return;
         }
 
+        let out_dir = self.output_dir();
         let id = {
             let mut g = self.inner.lock().unwrap();
             let id = g.next_id;
@@ -267,7 +299,7 @@ impl Downloader {
                     progress: 2.0,
                     done: false,
                     failed: false,
-                    output_dir: self.output_dir.display().to_string(),
+                    output_dir: out_dir.display().to_string(),
                 },
             );
             if g.items.len() > 20 {
@@ -278,7 +310,6 @@ impl Downloader {
         on_update();
 
         let this = self.clone();
-        let out_dir = self.output_dir.clone();
 
         thread::spawn(move || {
             let mut cmd = Command::new(&yt_dlp);
@@ -309,10 +340,12 @@ impl Downloader {
             match mode {
                 DownloadMode::Video => {
                     if ffmpeg.is_some() {
-                        // Highest quality playable MP4 + best audio merged cleanly!
+                        // Absolute highest resolution, FPS, and bitrate available (4K/8K/HDR) — never capped to H.264/MP4-only!
                         cmd.args([
                             "-f",
-                            "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b",
+                            "bv*+ba/b",
+                            "-S",
+                            "res,fps,hdr:12,br",
                             "--merge-output-format",
                             "mp4",
                         ]);
@@ -321,6 +354,7 @@ impl Downloader {
                     }
                 }
                 DownloadMode::Audio => {
+                    // Highest bitrate audio extracted as V0/320kbps MP3 with cover art & metadata!
                     cmd.args([
                         "-f",
                         "bestaudio/best",
@@ -329,6 +363,8 @@ impl Downloader {
                         "mp3",
                         "--audio-quality",
                         "0",
+                        "--embed-thumbnail",
+                        "--add-metadata",
                     ]);
                 }
             }
@@ -403,8 +439,9 @@ impl Downloader {
             let exit = child.wait();
             match exit {
                 Ok(s) if s.success() => {
+                    let folder_name = out_dir.display().to_string();
                     let done_msg = if last_file.is_empty() {
-                        "Saved to Downloads\\Sequoia".to_string()
+                        format!("Saved to {folder_name}")
                     } else {
                         format!("Saved: {last_file}")
                     };
@@ -429,7 +466,9 @@ impl Downloader {
     pub fn open_downloads_folder(&self) {
         #[cfg(target_os = "windows")]
         {
-            let _ = Command::new("explorer.exe").arg(&self.output_dir).spawn();
+            let dir = self.output_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = Command::new("explorer.exe").arg(dir).spawn();
         }
     }
 

@@ -202,6 +202,8 @@ enum PanelMsg {
     InstallDlTools,
     DownloadMedia { url: String, mode: DownloadMode },
     OpenDownloadsDir,
+    PickDownloadDir,
+    ResetDownloadDir,
     OpenExtensionsDir,
     OpenExtensionsPage,
 }
@@ -230,6 +232,8 @@ enum ContentMsg {
     InstallDlTools,
     DownloadMedia { url: String, mode: DownloadMode },
     OpenDownloadsDir,
+    PickDownloadDir,
+    ResetDownloadDir,
     OpenExtensionsDir,
     RefreshExtensions,
     OpenUrlNewTab { url: String },
@@ -280,6 +284,7 @@ enum UserEvent {
     BlockedHit(u64),
     FullScreenChanged(bool),
     SuggestionsReady { req_id: u64, web_terms: Vec<String> },
+    DownloadDirPicked(String),
     DownloaderUpdate,
 }
 
@@ -1247,7 +1252,7 @@ fn main() {
         &storage.data.custom_block_domains,
         &storage.data.allowlisted_domains,
     );
-    let downloader = Downloader::new(&storage.data_dir);
+    let downloader = Downloader::new(&storage.data_dir, &storage.data.download_dir);
     let media = Arc::new(Mutex::new(MediaAssets::from_storage(&storage)));
     let newtab_data = Arc::new(Mutex::new(SharedNewtabData {
         home_config: storage.data.home_config.clone(),
@@ -1441,6 +1446,17 @@ fn main() {
                         is_fullscreen = fs;
                         window.set_fullscreen(if fs { Some(Fullscreen::Borderless(None)) } else { None });
                         need_layout = true;
+                    }
+                    UserEvent::DownloadDirPicked(path) => {
+                        let clean = path.trim().to_string();
+                        if !clean.is_empty() {
+                            let applied = downloader.set_output_dir(Some(std::path::PathBuf::from(&clean)));
+                            storage.data.download_dir = applied.display().to_string();
+                            let _ = storage.save();
+                            need_panel = true;
+                            let list = cached_extensions.lock().map(|g| g.clone()).unwrap_or_default();
+                            sync_open_ext_pages(&tabs, &adblock, &downloader, &storage, &extensions_dir, &list);
+                        }
                     }
                     UserEvent::DownloaderUpdate => {
                         if open_panel == Some(SidePanel::Extensions) { need_panel = true; }
@@ -1957,6 +1973,34 @@ fn main() {
                             downloader.start_download(url, mode, move || { let _ = p.send_event(UserEvent::DownloaderUpdate); });
                         }
                         PanelMsg::OpenDownloadsDir => downloader.open_downloads_folder(),
+                        PanelMsg::PickDownloadDir => {
+                            let p = proxy.clone();
+                            std::thread::spawn(move || {
+                                #[cfg(target_os = "windows")]
+                                {
+                                    use std::os::windows::process::CommandExt;
+                                    let ps = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Select Downloads folder for Sequoia'; if ($f.ShowDialog() -eq 'OK') { [Console]::Out.Write($f.SelectedPath) }";
+                                    if let Ok(out) = std::process::Command::new("powershell")
+                                        .args(["-NoProfile", "-Sta", "-Command", ps])
+                                        .creation_flags(0x0800_0000)
+                                        .output()
+                                    {
+                                        let picked = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                                        if !picked.is_empty() {
+                                            let _ = p.send_event(UserEvent::DownloadDirPicked(picked));
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                        PanelMsg::ResetDownloadDir => {
+                            downloader.set_output_dir(None);
+                            storage.data.download_dir.clear();
+                            let _ = storage.save();
+                            need_panel = true;
+                            let list = cached_extensions.lock().map(|g| g.clone()).unwrap_or_default();
+                            sync_open_ext_pages(&tabs, &adblock, &downloader, &storage, &extensions_dir, &list);
+                        }
                         PanelMsg::OpenExtensionsDir => {
                             #[cfg(target_os = "windows")]
                             { let _ = std::process::Command::new("explorer.exe").arg(&extensions_dir).spawn(); }
@@ -2011,6 +2055,8 @@ fn main() {
                         ContentMsg::InstallDlTools => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::InstallDlTools)); }
                         ContentMsg::DownloadMedia { url, mode } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::DownloadMedia { url, mode })); }
                         ContentMsg::OpenDownloadsDir => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::OpenDownloadsDir)); }
+                        ContentMsg::PickDownloadDir => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::PickDownloadDir)); }
+                        ContentMsg::ResetDownloadDir => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::ResetDownloadDir)); }
                         ContentMsg::OpenExtensionsDir => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::OpenExtensionsDir)); }
                         ContentMsg::RefreshExtensions => {
                             let fresh = list_unpacked_extensions(&extensions_dir);

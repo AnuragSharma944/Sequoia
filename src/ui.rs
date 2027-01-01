@@ -72,7 +72,8 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
   .tab:hover { background: var(--surface); color: var(--text); }
   .tab:active { transform: scale(0.985); }
   .tab.active { background: var(--active); border-color: var(--border); color: #fff; font-weight: 550; }
-  .tab-dot { width: 16px; height: 16px; border-radius: 4px; flex-shrink: 0; display: grid; place-items: center; font-size: 9.5px; font-weight: 700; color: var(--text); }
+  .tab-dot { width: 17px; height: 17px; border-radius: 4px; flex-shrink: 0; display: grid; place-items: center; font-size: 9.5px; font-weight: 700; color: var(--text); overflow: hidden; }
+  .tab-dot img { width: 15px; height: 15px; object-fit: contain; border-radius: 3.5px; display: block; }
   .tab-dot.loading { border: 1.7px solid rgba(255,255,255,0.2); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; }
   .tab-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tab-close {
@@ -161,9 +162,20 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
   document.getElementById('foot-new-tab').addEventListener('click', () => send({ type: 'new_tab' }));
 
   function iconForTab(tab) {
-    if (!tab.host) return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="1.8" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
-    if (tab.host.includes('github.com')) return '<svg width="14" height="14" viewBox="0 0 24 24" fill="#e6edf3"><path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.9 1.3 1.9 1.3 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.3.5-2.4 1.3-3.2-.1-.3-.6-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.4 11.4 0 0 1 6 0C17.3 5 18.3 5.3 18.3 5.3c.7 1.7.2 2.9.1 3.2.8.8 1.3 1.9 1.3 3.2 0 4.7-2.8 5.7-5.5 6 .4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5z"/></svg>';
-    return tab.host.replace(/^www\./, '').charAt(0).toUpperCase();
+    const u = (tab.url || '').toLowerCase();
+    if (u.includes('extensions') || u.includes('sequoia://extensions')) {
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>';
+    }
+    if (u.includes('/welcome')) {
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="var(--accent)"><path d="M12 2L6.5 10h2.8L5 16h5.5v5h3v-5H19l-4.3-6h2.8L12 2z"/></svg>';
+    }
+    if (!tab.host || tab.host === 'rustbrowser.localhost') {
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="1.8" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+    }
+    const cleanHost = tab.host.replace(/^www\./, '');
+    const letter = cleanHost.charAt(0).toUpperCase();
+    const safeHost = encodeURIComponent(cleanHost);
+    return `<img src="https://www.google.com/s2/favicons?domain=${safeHost}&sz=64" alt="${letter}" referrerpolicy="no-referrer" onerror="this.replaceWith(document.createTextNode('${letter}'))" />`;
   }
   function renderTabs(tabs, activeId) {
     const sig = tabs.map(t => `${t.id}:${t.title}:${t.host}:${t.is_loading ? 1 : 0}`).join('|') + '#' + activeId;
@@ -1218,15 +1230,19 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     const isYt = (state.active_url || '').toLowerCase().includes('youtube.com/watch') || (state.active_url || '').toLowerCase().includes('youtu.be/') || (state.active_url || '').toLowerCase().includes('youtube.com/shorts/') || (state.active_url || '').toLowerCase().includes('music.youtube.com/watch');
     contentEl.innerHTML = `
       <div class="card">
-        <div class="shield-hero" style="margin-bottom:10px;"><div class="shield-left"><div class="shield-orb red"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg></div><div><h3>YouTube Highest Quality Downloader</h3><p>${dl.yt_dlp_ready ? (dl.ffmpeg_ready ? '4K MP4 &amp; Best MP3 ready' : 'Install ffmpeg for 4K / MP3') : 'Needs yt-dlp &amp; ffmpeg'}</p></div></div>
-          <button class="btn" id="dl-open-btn">Open Downloads</button>
+        <div class="shield-hero" style="margin-bottom:10px;"><div class="shield-left"><div class="shield-orb red"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg></div><div><h3>YouTube Highest Quality Downloader</h3><p>${dl.yt_dlp_ready ? (dl.ffmpeg_ready ? 'Max Resolution (4K/8K/HDR) &amp; Best MP3 ready' : 'Install ffmpeg for 4K/8K &amp; MP3') : 'Needs yt-dlp &amp; ffmpeg'}</p></div></div>
+          <div style="display:flex;gap:7px;">
+            <button class="btn" id="dl-pick-btn">Change Folder</button>
+            <button class="btn" id="dl-open-btn">Open Downloads</button>
+          </div>
         </div>
+        <div class="path-box" style="margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(dl.output_dir || '')}">${esc(dl.output_dir || '')}</span><button class="btn" id="dl-reset-dir-btn" style="height:22px;padding:0 8px;font-size:10.4px;flex-shrink:0;">Default</button></div>
         ${!dl.yt_dlp_ready || !dl.ffmpeg_ready ? `<button class="btn btn-primary btn-full" id="dl-install-btn" ${dl.installing_tools ? 'disabled' : ''}>${dl.installing_tools ? 'Installing...' : 'Install yt-dlp &amp; ffmpeg (1-Click)'}</button>` : ''}
         ${dl.install_status ? `<div class="dl-status" style="margin-bottom:8px;">${esc(dl.install_status)}</div>` : ''}
         <div class="add-row">
-          <input id="yt-url-input" placeholder="Paste YouTube video / song URL..." value="${isYt ? esc(state.active_url) : ''}" />
-          <button class="btn btn-primary" id="dl-video-btn">↓ Best Video</button>
-          <button class="btn btn-green" id="dl-audio-btn">♪ Best Song</button>
+          <input id="yt-url-input" placeholder="Paste YouTube video / audio URL..." value="${isYt ? esc(state.active_url) : ''}" />
+          <button class="btn btn-primary" id="dl-video-btn">Download Video</button>
+          <button class="btn btn-green" id="dl-audio-btn">Download Audio</button>
         </div>
         <div id="dl-items"></div>
       </div>
@@ -1279,6 +1295,8 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     document.getElementById('dl-video-btn').addEventListener('click', () => { const u = ui.value.trim() || state.active_url; if (u) send({ type: 'download_media', url: u, mode: 'video' }); });
     document.getElementById('dl-audio-btn').addEventListener('click', () => { const u = ui.value.trim() || state.active_url; if (u) send({ type: 'download_media', url: u, mode: 'audio' }); });
     document.getElementById('dl-open-btn').addEventListener('click', () => send({ type: 'open_downloads_dir' }));
+    document.getElementById('dl-pick-btn').addEventListener('click', () => send({ type: 'pick_download_dir' }));
+    document.getElementById('dl-reset-dir-btn').addEventListener('click', () => send({ type: 'reset_download_dir' }));
     document.getElementById('ext-ublock').addEventListener('click', () => send({ type: 'set_adblock_enabled', enabled: !state.adblock.enabled }));
     document.getElementById('ext-dark').addEventListener('click', () => send({ type: 'set_dark_mode_sites', enabled: !state.dark_mode_sites }));
     document.getElementById('ext-vol').addEventListener('click', () => send({ type: 'set_volume_booster', enabled: !state.volume_boost_enabled, boost: state.volume_boost_pct ?? 100, limiter: state.volume_boost_limiter !== false }));
@@ -2091,12 +2109,15 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
 
     if (match('youtube downloader video song mp3 4k', null)) {{
       const c = document.createElement('div'); c.className = 'card card-wide';
-      c.innerHTML = `<div class="card-top"><div class="ext-icon red"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg></div><div class="card-meta"><div class="card-title">YouTube Highest Quality Downloader <span class="ver">Built-in</span></div><div class="card-desc">${{dl.yt_dlp_ready ? (dl.ffmpeg_ready ? 'Ready for 4K MP4 videos and best-quality MP3 songs (saved to Downloads\\Sequoia).' : 'yt-dlp found — install ffmpeg to merge 4K video / MP3 audio.') : 'One-click install yt-dlp & ffmpeg to download any YouTube video or song in highest quality.'}}</div></div><button class="btn" id="open-dl">Open Downloads</button></div>
+      c.innerHTML = `<div class="card-top"><div class="ext-icon red"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg></div><div class="card-meta"><div class="card-title">YouTube Highest Quality Downloader <span class="ver">Built-in</span></div><div class="card-desc">${{dl.yt_dlp_ready ? (dl.ffmpeg_ready ? 'Max resolution (4K/8K/HDR) MP4 &amp; highest bitrate MP3 with cover art.' : 'yt-dlp found — install ffmpeg to merge max quality video / MP3 audio.') : 'One-click install yt-dlp & ffmpeg to download any YouTube video or audio in highest quality.'}}</div></div><div style="display:flex;gap:8px;"><button class="btn" id="pick-dl">Change Folder</button><button class="btn" id="open-dl">Open Downloads</button></div></div>
+        <div class="path-box" style="margin:6px 0;display:flex;align-items:center;justify-content:space-between;gap:8px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${{esc(dl.output_dir || '')}}">${{esc(dl.output_dir || '')}}</span><button class="btn" id="reset-dl-dir" style="height:24px;padding:0 10px;font-size:11px;flex-shrink:0;">Default</button></div>
         ${{!dl.yt_dlp_ready || !dl.ffmpeg_ready ? `<button class="btn btn-blue" id="inst-dl" ${{dl.installing_tools ? 'disabled' : ''}}>${{dl.installing_tools ? 'Installing yt-dlp & ffmpeg...' : 'Install yt-dlp & ffmpeg (1-Click)'}}</button>` : ''}}
         ${{dl.install_status ? `<div class="ver">${{esc(dl.install_status)}}</div>` : ''}}
-        <div class="dl-row"><input class="dl-input" id="yt-url" placeholder="Paste any YouTube / YouTube Music URL..." /><button class="btn btn-blue" id="go-vid">↓ Best Video</button><button class="btn btn-green" id="go-aud">♪ Best Song</button></div>
+        <div class="dl-row"><input class="dl-input" id="yt-url" placeholder="Paste any YouTube / YouTube Music URL..." /><button class="btn btn-blue" id="go-vid">Download Video</button><button class="btn btn-green" id="go-aud">Download Audio</button></div>
         <div id="dl-list"></div>`;
       c.querySelector('#open-dl').addEventListener('click', () => send({{ type: 'open_downloads_dir' }}));
+      c.querySelector('#pick-dl').addEventListener('click', () => send({{ type: 'pick_download_dir' }}));
+      c.querySelector('#reset-dl-dir').addEventListener('click', () => send({{ type: 'reset_download_dir' }}));
       const ib = c.querySelector('#inst-dl'); if (ib) ib.addEventListener('click', () => send({{ type: 'install_dl_tools' }}));
       const inp = c.querySelector('#yt-url');
       c.querySelector('#go-vid').addEventListener('click', () => {{ if (inp.value.trim()) send({{ type: 'download_media', url: inp.value.trim(), mode: 'video' }}); }});
