@@ -41,8 +41,9 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
     display: flex; align-items: center; justify-content: space-between;
     padding: 6px 6px 8px 6px;
     font-size: 12px; color: var(--text); font-weight: 600;
-    letter-spacing: -0.01em; flex-shrink: 0; cursor: default;
+    letter-spacing: -0.01em; flex-shrink: 0; cursor: grab;
   }
+  .ws-row:active { cursor: grabbing; }
   .ws-brand { display: flex; align-items: center; gap: 7px; }
   .divider-row { display: flex; align-items: center; gap: 8px; padding: 0 3px; margin-bottom: 10px; flex-shrink: 0; }
   .divider-line { flex: 1; height: 1px; background: var(--border); }
@@ -55,8 +56,9 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
 
   .tabs-wrap {
     flex: 1; min-height: 40px; overflow-y: auto; overflow-x: hidden;
-    display: flex; flex-direction: column; gap: 3px; scrollbar-width: none;
+    display: flex; flex-direction: column; gap: 3px; scrollbar-width: none; cursor: grab;
   }
+  .tabs-wrap:active { cursor: grabbing; }
   .tabs-wrap::-webkit-scrollbar { display: none; }
 
   .tab {
@@ -89,7 +91,8 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
   }
   .new-tab-row:hover { background: var(--surface); color: #fff; }
 
-  .footer { height: 30px; flex-shrink: 0; margin-top: 6px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px; }
+  .footer { height: 30px; flex-shrink: 0; margin-top: 6px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px; cursor: grab; }
+  .footer:active { cursor: grabbing; }
   .foot-btn {
     width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent;
     color: var(--text-2); display: grid; place-items: center; cursor: pointer;
@@ -184,32 +187,60 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
     newRow.addEventListener('click', () => send({ type: 'new_tab' }));
     tabsWrap.appendChild(newRow);
   }
+  function applyThemePalette(hex) {
+    const root = document.documentElement.style;
+    if (!hex || hex.length !== 7 || hex[0] !== '#') {
+      ['--bg','--surface','--hover','--active','--border','--accent'].forEach(k => root.removeProperty(k));
+      return;
+    }
+    const n = parseInt(hex.slice(1), 16);
+    const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
+    let h = 0, s = 0;
+    if (d > 0.0001) { s = d / (1 - Math.abs(2 * l - 1)); h = max === r ? ((g - b) / d + (g < b ? 6 : 0)) * 60 : max === g ? ((b - r) / d + 2) * 60 : ((r - g) / d + 4) * 60; }
+    const ts = Math.round(Math.max(18, Math.min(44, s * 46))), bs = Math.round(Math.max(24, Math.min(68, s * 65)));
+    root.setProperty('--bg', `hsl(${Math.round(h)}, ${ts}%, 7%)`);
+    root.setProperty('--surface', `hsl(${Math.round(h)}, ${ts}%, 11.5%)`);
+    root.setProperty('--hover', `hsl(${Math.round(h)}, ${ts}%, 15.5%)`);
+    root.setProperty('--active', `hsl(${Math.round(h)}, ${ts}%, 19.5%)`);
+    root.setProperty('--border', `hsla(${Math.round(h)}, ${bs}%, 72%, 0.16)`);
+    root.setProperty('--accent', hex);
+  }
   window.__SIDEBAR_SYNC__ = (next) => {
     state = next;
+    applyThemePalette(state.theme_color || '');
     document.documentElement.dataset.side = state.sidebar_side === 'right' ? 'right' : 'left';
     document.documentElement.dataset.motion = state.reduced_motion ? 'reduced' : 'full';
     collapseBtn.classList.toggle('pinned', !state.sidebar_collapsed);
     collapseBtn.title = state.sidebar_collapsed ? 'Pin Sidebar Open (Ctrl+\\)' : 'Hide Sidebar (Ctrl+\\)';
     renderTabs(state.tabs, state.active_tab_id);
   };
-  window.addEventListener('mousedown', (e) => {
-    if (e.button !== 0 || e.target.closest('#resize-handle, button, input, .tab, .new-tab-row')) return;
+  function sidebarEdgeDir(e) {
     const isRight = document.documentElement.dataset.side === 'right';
     const edge = 7;
     const nearW = !isRight && e.clientX <= edge;
     const nearE = isRight && e.clientX >= window.innerWidth - edge;
     const nearN = e.clientY <= edge;
     const nearS = e.clientY >= window.innerHeight - edge;
-    let dir = '';
-    if (nearN && nearW) dir = 'NorthWest';
-    else if (nearN && nearE) dir = 'NorthEast';
-    else if (nearS && nearW) dir = 'SouthWest';
-    else if (nearS && nearE) dir = 'SouthEast';
-    else if (nearE) dir = 'East';
-    else if (nearW) dir = 'West';
-    else if (nearS) dir = 'South';
-    else if (nearN) dir = 'North';
-    if (dir) { e.preventDefault(); send({ type: 'resize_window', dir }); }
+    if (nearN && nearW) return ['NorthWest', 'nwse-resize'];
+    if (nearN && nearE) return ['NorthEast', 'nesw-resize'];
+    if (nearS && nearW) return ['SouthWest', 'nesw-resize'];
+    if (nearS && nearE) return ['SouthEast', 'nwse-resize'];
+    if (nearE) return ['East', 'ew-resize'];
+    if (nearW) return ['West', 'ew-resize'];
+    if (nearS) return ['South', 'ns-resize'];
+    if (nearN) return ['North', 'ns-resize'];
+    return null;
+  }
+  window.addEventListener('mousemove', (e) => {
+    if (isResizing) return;
+    const hit = !e.target.closest('#resize-handle, button, input, .tab, .new-tab-row') ? sidebarEdgeDir(e) : null;
+    document.documentElement.style.cursor = hit ? hit[1] : '';
+  });
+  window.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || e.target.closest('#resize-handle, button, input, .tab, .new-tab-row')) return;
+    const hit = sidebarEdgeDir(e);
+    if (hit) { e.preventDefault(); send({ type: 'resize_window', dir: hit[0] }); }
   }, true);
   window.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey; const key = e.key.toLowerCase();
@@ -666,8 +697,26 @@ pub const TOPBAR_HTML: &str = r####"<!DOCTYPE html>
     addressInput.focus();
     addressInput.select();
   };
+  function applyTopbarTheme(hex) {
+    const root = document.documentElement.style;
+    if (!hex || hex.length !== 7 || hex[0] !== '#') {
+      ['--bg','--bg-hover','--border','--accent'].forEach(k => root.removeProperty(k));
+      return;
+    }
+    const n = parseInt(hex.slice(1), 16);
+    const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
+    let h = 0, s = 0;
+    if (d > 0.0001) { s = d / (1 - Math.abs(2 * l - 1)); h = max === r ? ((g - b) / d + (g < b ? 6 : 0)) * 60 : max === g ? ((b - r) / d + 2) * 60 : ((r - g) / d + 4) * 60; }
+    const ts = Math.round(Math.max(18, Math.min(44, s * 46))), bs = Math.round(Math.max(24, Math.min(68, s * 65)));
+    root.setProperty('--bg', `hsl(${Math.round(h)}, ${ts}%, 10.5%)`);
+    root.setProperty('--bg-hover', `hsl(${Math.round(h)}, ${ts}%, 16%)`);
+    root.setProperty('--border', `hsla(${Math.round(h)}, ${bs}%, 72%, 0.22)`);
+    root.setProperty('--accent', hex);
+  }
   window.__TOPBAR_SYNC__ = (next) => {
     state = next;
+    applyTopbarTheme(state.theme_color || '');
     document.documentElement.dataset.motion = state.reduced_motion ? 'reduced' : 'full';
     const active = state.tabs.find(t => t.id === state.active_tab_id);
     if (!active) return;
@@ -699,6 +748,7 @@ pub const WINCTL_HTML: &str = r####"<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <style>
   :root {
+    --surface: #14171f; --hover: #242a3a; --active: #2b3246; --border: rgba(255,255,255,0.13);
     --ease: cubic-bezier(0.22, 1, 0.36, 1);
     --sleek: cubic-bezier(0.16, 1, 0.3, 1);
     --spring: cubic-bezier(0.26, 1.24, 0.44, 1);
@@ -710,7 +760,7 @@ pub const WINCTL_HTML: &str = r####"<!DOCTYPE html>
   .controls {
     width: 152px; height: 36px; border-radius: 999px;
     display: grid; grid-template-columns: repeat(4, 1fr); padding: 3px; gap: 2px;
-    background: #14171f; border: 1px solid rgba(255,255,255,0.13);
+    background: var(--surface); border: 1px solid var(--border);
     box-shadow: 0 5px 14px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.18);
     opacity: 0; transform: translateY(-16px) scale(0.86);
     transition: transform 240ms var(--out), opacity 190ms var(--out);
@@ -724,9 +774,9 @@ pub const WINCTL_HTML: &str = r####"<!DOCTYPE html>
     display: grid; place-items: center; cursor: pointer;
     transition: background 120ms var(--ease), color 120ms var(--ease), transform 140ms var(--ease);
   }
-  .wbtn:hover { background: #242a3a; color: #fff; }
+  .wbtn:hover { background: var(--hover); color: #fff; }
   .wbtn:active { transform: scale(0.88); }
-  .wbtn.active { background: #2b3246; }
+  .wbtn.active { background: var(--active); }
   .wbtn.close:hover { background: #e81123; color: #fff; }
   .wbtn svg { width: 10.5px; height: 10.5px; stroke-width: 1.55; }
   .wbtn.menu svg { width: 14px; height: 14px; }
@@ -744,6 +794,18 @@ pub const WINCTL_HTML: &str = r####"<!DOCTYPE html>
 <script>
   const send = (type) => window.ipc.postMessage(JSON.stringify({ type }));
   window.__WINCTL_SET_OPEN__ = (open) => { document.documentElement.dataset.open = open ? 'true' : 'false'; };
+  window.__APPLY_THEME__ = (hex) => {
+    const root = document.documentElement.style;
+    if (!hex || hex.length !== 7 || hex[0] !== '#') { ['--surface','--hover','--active','--border'].forEach(k => root.removeProperty(k)); return; }
+    const n = parseInt(hex.slice(1), 16), r = ((n>>16)&255)/255, g = ((n>>8)&255)/255, b = (n&255)/255;
+    const max = Math.max(r,g,b), min = Math.min(r,g,b), d = max-min, l = (max+min)/2;
+    let h = 0, s = 0; if (d > 0.0001) { s = d/(1-Math.abs(2*l-1)); h = max===r ? ((g-b)/d+(g<b?6:0))*60 : max===g ? ((b-r)/d+2)*60 : ((r-g)/d+4)*60; }
+    const ts = Math.round(Math.max(18, Math.min(44, s*46))), bs = Math.round(Math.max(24, Math.min(68, s*65)));
+    root.setProperty('--surface', `hsl(${Math.round(h)}, ${ts}%, 10.5%)`);
+    root.setProperty('--hover', `hsl(${Math.round(h)}, ${ts}%, 16%)`);
+    root.setProperty('--active', `hsl(${Math.round(h)}, ${ts}%, 20%)`);
+    root.setProperty('--border', `hsla(${Math.round(h)}, ${bs}%, 72%, 0.22)`);
+  };
   window.__SET_MENU_ACTIVE__ = (open) => document.getElementById('menu-btn').classList.toggle('active', !!open);
   window.__SET_MAXIMIZED__ = (isMax) => {
     const icon = document.getElementById('max-icon'); const btn = document.getElementById('max-btn');
@@ -766,19 +828,20 @@ pub const MENU_HTML: &str = r####"<!DOCTYPE html>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <style>
+  :root { --surface: #14171f; --hover: #222734; --border: rgba(255,255,255,0.12); }
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
   html, body { width: 100%; height: 100%; overflow: hidden; background: transparent !important; color: #f3f5fa; font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; font-size: 12.6px; -webkit-font-smoothing: antialiased; }
   .wrap { width: 100%; height: 100%; padding: 12px 24px 32px 24px; }
   .menu {
     width: 100%; height: 100%; padding: 7px; border-radius: 16px;
-    border: 1px solid rgba(255,255,255,0.12); background: #14171f;
+    border: 1px solid var(--border); background: var(--surface);
     box-shadow: 0 8px 18px rgba(0,0,0,0.34), 0 2px 6px rgba(0,0,0,0.20);
     display: flex; flex-direction: column; gap: 2px;
     animation: popIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   @keyframes popIn { from { opacity: 0; transform: scale(0.95) translateY(-6px); } to { opacity: 1; transform: scale(1) translateY(0); } }
   .mitem { width: 100%; height: 32px; border: 0; border-radius: 9px; background: transparent; color: rgba(243,245,250,0.92); display: flex; align-items: center; gap: 10px; padding: 0 10px; cursor: pointer; font-size: 12.4px; font-weight: 500; transition: background 120ms ease, color 120ms ease; }
-  .mitem:hover { background: #222734; color: #fff; }
+  .mitem:hover { background: var(--hover); color: #fff; }
   .mitem svg { width: 14.5px; height: 14.5px; color: #8c95ab; flex-shrink: 0; }
   .mitem .meta { margin-left: auto; font-size: 10.5px; color: #636b80; font-family: ui-monospace, Consolas, monospace; }
   .mitem .pill-badge { margin-left: auto; padding: 1px 7px; border-radius: 99px; background: rgba(255,255,255,0.10); color: #dce2ee; font-size: 10.5px; font-weight: 700; }
@@ -805,6 +868,18 @@ pub const MENU_HTML: &str = r####"<!DOCTYPE html>
   const send = (p) => window.ipc.postMessage(JSON.stringify(p));
   document.querySelectorAll('.mitem').forEach(btn => btn.addEventListener('click', () => send({ type: 'action', name: btn.dataset.act })));
   window.__MENU_SYNC__ = (s) => {
+    const root = document.documentElement.style;
+    const hex = s.theme_color || '';
+    if (!hex || hex.length !== 7 || hex[0] !== '#') { ['--surface','--hover','--border'].forEach(k => root.removeProperty(k)); }
+    else {
+      const n = parseInt(hex.slice(1), 16), r = ((n>>16)&255)/255, g = ((n>>8)&255)/255, b = (n&255)/255;
+      const max = Math.max(r,g,b), min = Math.min(r,g,b), d = max-min, l = (max+min)/2;
+      let h = 0, sat = 0; if (d > 0.0001) { sat = d/(1-Math.abs(2*l-1)); h = max===r ? ((g-b)/d+(g<b?6:0))*60 : max===g ? ((b-r)/d+2)*60 : ((r-g)/d+4)*60; }
+      const ts = Math.round(Math.max(18, Math.min(44, sat*46))), bs = Math.round(Math.max(24, Math.min(68, sat*65)));
+      root.setProperty('--surface', `hsl(${Math.round(h)}, ${ts}%, 10.5%)`);
+      root.setProperty('--hover', `hsl(${Math.round(h)}, ${ts}%, 16%)`);
+      root.setProperty('--border', `hsla(${Math.round(h)}, ${bs}%, 72%, 0.22)`);
+    }
     document.getElementById('shield-cnt').textContent = s.blocked_count > 99 ? '99+' : String(s.blocked_count || 0);
     document.getElementById('sb-label').textContent = s.sidebar_collapsed ? 'Show Sidebar' : 'Hide Sidebar';
     document.getElementById('side-label').textContent = s.sidebar_side === 'right' ? 'Move Sidebar to Left' : 'Move Sidebar to Right';
@@ -1176,6 +1251,17 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
               return `<button class="btn btn-full" id="dk-site-btn" style="margin-top:10px;margin-bottom:0;">${paused ? 'Enable Sequoia Dark on ' + esc(h) : 'Pause Sequoia Dark on ' + esc(h)}</button>`;
             })()}
           </div>
+          <div class="card">
+            <div class="setting-row"><div class="shield-left"><div class="shield-orb ${state.volume_boost_enabled ? '' : 'off'}" style="${state.volume_boost_enabled ? 'background:var(--accent-soft);color:var(--accent);' : ''}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg></div><div><div class="setting-label">Volume Booster</div><div class="setting-desc">Clean peak-limited boost up to 600% (no clipping).</div></div></div><button class="switch accent ${state.volume_boost_enabled ? 'on' : ''}" id="ext-vol"></button></div>
+            <div class="slider-row">
+              <div class="slider-top"><span>Boost Level</span><strong id="vb-val">${state.volume_boost_pct ?? 100}%</strong></div>
+              <input type="range" id="vb-slider" min="100" max="600" step="10" value="${state.volume_boost_pct ?? 100}" />
+            </div>
+            <div class="side-seg" style="grid-template-columns:repeat(4,1fr);margin-top:8px;">
+              ${[100,200,300,500].map(v => `<button class="mini-seg ${(state.volume_boost_pct ?? 100) === v ? 'active' : ''}" data-vb="${v}">${v}%</button>`).join('')}
+            </div>
+            <div class="setting-row" style="margin-top:10px;padding-top:9px;border-top:1px solid rgba(255,255,255,0.06);"><div><div class="setting-label" style="font-size:12px;">Anti-Clip Limiter</div><div class="setting-desc">Preserves audio clarity at high gain.</div></div><button class="switch accent ${state.volume_boost_limiter !== false ? 'on' : ''}" id="ext-vol-lim"></button></div>
+          </div>
         </div>
         <div>
           <div class="section-title" style="margin-top:4px;">Chrome / Edge Unpacked</div>
@@ -1195,6 +1281,18 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     document.getElementById('dl-open-btn').addEventListener('click', () => send({ type: 'open_downloads_dir' }));
     document.getElementById('ext-ublock').addEventListener('click', () => send({ type: 'set_adblock_enabled', enabled: !state.adblock.enabled }));
     document.getElementById('ext-dark').addEventListener('click', () => send({ type: 'set_dark_mode_sites', enabled: !state.dark_mode_sites }));
+    document.getElementById('ext-vol').addEventListener('click', () => send({ type: 'set_volume_booster', enabled: !state.volume_boost_enabled, boost: state.volume_boost_pct ?? 100, limiter: state.volume_boost_limiter !== false }));
+    document.getElementById('ext-vol-lim').addEventListener('click', () => send({ type: 'set_volume_booster', enabled: !!state.volume_boost_enabled, boost: state.volume_boost_pct ?? 100, limiter: state.volume_boost_limiter === false }));
+    const vbs = document.getElementById('vb-slider');
+    vbs.addEventListener('input', () => {
+      const v = Number(vbs.value);
+      document.getElementById('vb-val').textContent = v + '%';
+      send({ type: 'set_volume_booster', enabled: v > 100 ? true : !!state.volume_boost_enabled, boost: v, limiter: state.volume_boost_limiter !== false });
+    });
+    contentEl.querySelectorAll('[data-vb]').forEach(b => b.addEventListener('click', () => {
+      const v = Number(b.dataset.vb);
+      send({ type: 'set_volume_booster', enabled: v > 100, boost: v, limiter: state.volume_boost_limiter !== false });
+    }));
     const dkb = document.getElementById('dk-b-slider');
     dkb.addEventListener('input', () => { document.getElementById('dk-b-val').textContent = dkb.value + '%'; send({ type: 'set_dark_mode_tuning', brightness: Number(dkb.value), contrast: Number(document.getElementById('dk-c-slider').value) }); });
     const dkc = document.getElementById('dk-c-slider');
@@ -1332,6 +1430,16 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
   function renderSettings() {
     const engines = [['duckduckgo', 'DuckDuckGo'], ['google', 'Google'], ['brave', 'Brave Search'], ['bing', 'Bing']];
     const accentSwatches = ['#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#f59e0b', '#06b6d4', '#ef4444'];
+    const themeSwatches = [
+      ['', '#0c0e13', 'Obsidian'],
+      ['#2563eb', '#2563eb', 'Sapphire'],
+      ['#10b981', '#10b981', 'Pine'],
+      ['#8b5cf6', '#8b5cf6', 'Plum'],
+      ['#f43f5e', '#f43f5e', 'Rose'],
+      ['#f59e0b', '#f59e0b', 'Amber'],
+      ['#06b6d4', '#06b6d4', 'Ocean'],
+    ];
+    const tColor = state.theme_color || '';
     const side = state.sidebar_side === 'right' ? 'right' : 'left';
     const aMode = state.accent_mode || 'wallpaper';
     const aColor = state.accent_color || '#3b82f6';
@@ -1340,8 +1448,19 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
       <div class="grid-2">
         <div>
           <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div class="setting-label">Theme Color</div>
+              ${tColor ? `<button class="btn" id="theme-reset-btn" style="height:24px;padding:0 9px;font-size:10.8px;">Reset</button>` : ''}
+            </div>
+            <div class="setting-desc">Changes the whole browser background &amp; accent color live.</div>
+            <div class="swatches" style="margin-top:10px;align-items:center;flex-wrap:wrap;">
+              ${themeSwatches.map(([val, bg, name]) => `<button class="swatch ${(tColor || '').toLowerCase() === val.toLowerCase() ? 'active' : ''}" data-theme="${val}" title="${name}" style="background:${bg};border:1px solid rgba(255,255,255,0.22);"></button>`).join('')}
+              <input type="color" class="color-pick" id="theme-custom-pick" value="${esc(tColor || '#2563eb')}" title="Pick any theme color" />
+            </div>
+          </div>
+          <div class="card">
             <div class="setting-label">Accent Color</div>
-            <div class="setting-desc">Applies inside Settings &amp; Store only. Match wallpaper, pick custom, or turn off.</div>
+            <div class="setting-desc">Applies inside Settings &amp; Store when Theme Color is default.</div>
             <div class="side-seg tri">
               <button class="side-btn ${aMode === 'wallpaper' ? 'active' : ''}" data-amode="wallpaper"><span class="accent-dot" style="background:${esc(wpAccent)}"></span>Wallpaper</button>
               <button class="side-btn ${aMode === 'custom' ? 'active' : ''}" data-amode="custom">Custom</button>
@@ -1380,9 +1499,14 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
             <div class="setting-label">Local Storage</div>
             <div class="setting-desc">All Sequoia bookmarks, history &amp; preferences stay on your PC.</div>
             <div class="path-box">${esc(state.storage_path)}</div>
+            <button class="btn btn-full" id="replay-welcome-btn" style="margin-top:10px;margin-bottom:0;">Replay Welcome Setup</button>
           </div>
         </div>
       </div>`;
+    contentEl.querySelectorAll('[data-theme]').forEach(b => b.addEventListener('click', () => send({ type: 'set_theme_color', color: b.dataset.theme })));
+    const tp = document.getElementById('theme-custom-pick'); if (tp) tp.addEventListener('input', (e) => send({ type: 'set_theme_color', color: e.target.value }));
+    const tr = document.getElementById('theme-reset-btn'); if (tr) tr.addEventListener('click', () => send({ type: 'set_theme_color', color: '' }));
+    const rw = document.getElementById('replay-welcome-btn'); if (rw) rw.addEventListener('click', () => send({ type: 'open_welcome_page' }));
     contentEl.querySelectorAll('[data-amode]').forEach(b => b.addEventListener('click', () => send({ type: 'set_accent_mode', mode: b.dataset.amode })));
     contentEl.querySelectorAll('[data-acolor]').forEach(b => b.addEventListener('click', () => send({ type: 'set_accent_color', color: b.dataset.acolor })));
     const cp = document.getElementById('accent-custom-pick'); if (cp) cp.addEventListener('input', (e) => send({ type: 'set_accent_color', color: e.target.value }));
@@ -1397,8 +1521,28 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     const n = parseInt(clean, 16);
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   }
-  function applyAccentCss(mode, customHex, wpHex) {
+  function applyAccentCss(mode, customHex, wpHex, themeHex) {
     const root = document.documentElement.style;
+    if (themeHex && themeHex.length === 7 && themeHex[0] === '#') {
+      const n = parseInt(themeHex.slice(1), 16);
+      const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
+      let h = 0, s = 0;
+      if (d > 0.0001) { s = d / (1 - Math.abs(2 * l - 1)); h = max === r ? ((g - b) / d + (g < b ? 6 : 0)) * 60 : max === g ? ((b - r) / d + 2) * 60 : ((r - g) / d + 4) * 60; }
+      const ts = Math.round(Math.max(18, Math.min(44, s * 46))), bs = Math.round(Math.max(24, Math.min(68, s * 65)));
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      root.setProperty('--bg', `hsl(${Math.round(h)}, ${ts}%, 8.5%)`);
+      root.setProperty('--rail', `hsl(${Math.round(h)}, ${ts}%, 6.5%)`);
+      root.setProperty('--card', `hsl(${Math.round(h)}, ${ts}%, 12%)`);
+      root.setProperty('--hover', `hsl(${Math.round(h)}, ${ts}%, 16%)`);
+      root.setProperty('--border', `hsla(${Math.round(h)}, ${bs}%, 72%, 0.16)`);
+      root.setProperty('--accent', themeHex);
+      root.setProperty('--accent-soft', `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},0.22)`);
+      root.setProperty('--accent-border', `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},0.65)`);
+      root.setProperty('--accent-text', lum > 0.62 ? '#0c0e13' : '#ffffff');
+      return;
+    }
+    ['--bg','--rail','--card','--hover','--border'].forEach(k => root.removeProperty(k));
     if (mode === 'off') {
       root.setProperty('--accent', '#e5e9f2');
       root.setProperty('--accent-soft', 'rgba(255,255,255,0.12)');
@@ -1449,7 +1593,7 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
   }
 
   function renderActiveSection() {
-    applyAccentCss(state.accent_mode, state.accent_color, state.wallpaper_accent_color);
+    applyAccentCss(state.accent_mode, state.accent_color, state.wallpaper_accent_color, state.theme_color);
     extractWallpaperAccent(state.wallpaper_version ?? 0);
     titleEl.textContent = TITLES[state.panel] || 'Settings';
     navShield.textContent = state.adblock?.active_tab_blocked > 99 ? '99+' : String(state.adblock?.active_tab_blocked || 0);
@@ -1470,7 +1614,7 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
       el?.id === 'panel-search' || el?.id === 'custom-domain-input' || el?.id === 'yt-url-input' ||
       el?.id === 'hc-greeting' || el?.id === 'sc-title' || el?.id === 'sc-url' ||
       el?.id === 'wp-dim-slider' || el?.id === 'hc-size-slider' || el?.id === 'hc-alpha-slider' ||
-      el?.id === 'dk-b-slider' || el?.id === 'dk-c-slider'
+      el?.id === 'dk-b-slider' || el?.id === 'dk-c-slider' || el?.id === 'vb-slider'
     )) return;
     renderActiveSection();
   };
@@ -1837,6 +1981,24 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
 
   function applyExtAccent() {{
     const root = document.documentElement.style;
+    const th = st.theme_color || '';
+    if (th && th.length === 7 && th[0] === '#') {{
+      const n = parseInt(th.slice(1), 16), r = ((n>>16)&255)/255, g = ((n>>8)&255)/255, b = (n&255)/255;
+      const max = Math.max(r,g,b), min = Math.min(r,g,b), d = max-min, l = (max+min)/2;
+      let h = 0, s = 0; if (d > 0.0001) {{ s = d/(1-Math.abs(2*l-1)); h = max===r ? ((g-b)/d+(g<b?6:0))*60 : max===g ? ((b-r)/d+2)*60 : ((r-g)/d+4)*60; }}
+      const ts = Math.round(Math.max(18, Math.min(44, s*46))), bs = Math.round(Math.max(24, Math.min(68, s*65)));
+      const lum = 0.2126*r + 0.7152*g + 0.0722*b;
+      root.setProperty('--bg', `hsl(${{Math.round(h)}}, ${{ts}}%, 7%)`);
+      root.setProperty('--card', `hsl(${{Math.round(h)}}, ${{ts}}%, 11.5%)`);
+      root.setProperty('--card-hover', `hsl(${{Math.round(h)}}, ${{ts}}%, 15%)`);
+      root.setProperty('--border', `hsla(${{Math.round(h)}}, ${{bs}}%, 72%, 0.16)`);
+      root.setProperty('--accent', th);
+      root.setProperty('--accent-soft', `rgba(${{(n>>16)&255}},${{(n>>8)&255}},${{n&255}},0.22)`);
+      root.setProperty('--accent-border', `rgba(${{(n>>16)&255}},${{(n>>8)&255}},${{n&255}},0.60)`);
+      root.setProperty('--accent-text', lum > 0.62 ? '#0c0e13' : '#ffffff');
+      return;
+    }}
+    ['--bg','--card','--card-hover','--border'].forEach(k => root.removeProperty(k));
     if (st.accent_mode === 'off') {{
       root.setProperty('--accent', '#e5e9f2');
       root.setProperty('--accent-soft', 'rgba(255,255,255,0.12)');
@@ -1900,6 +2062,24 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
       c.innerHTML = `<div class="card-top"><div class="ext-icon blue"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></div><div class="card-meta"><div class="card-title">Sequoia Dark <span class="ver">v1.0 · Built-in &amp; MV3</span></div><div class="card-desc">Smart color-preserving dark mode — keeps photos, videos, logos, and brand colors pure. Also packaged for Chrome, Edge, Brave &amp; Arc!</div></div></div><div class="card-foot"><span class="badge emerald">${{st.dark_mode_sites ? 'Active' : 'Paused'}}</span><div style="display:flex;gap:8px;align-items:center;"><button class="btn" style="height:30px;padding:0 11px;font-size:11.6px;" id="cfg-dark">Configure</button><button class="switch accent ${{st.dark_mode_sites ? 'on' : ''}}" id="sw-dark"></button></div></div>`;
       c.querySelector('#cfg-dark').addEventListener('click', () => send({{ type: 'toggle_panel', panel: 'extensions' }}));
       c.querySelector('#sw-dark').addEventListener('click', () => send({{ type: 'set_dark_mode_sites', enabled: !st.dark_mode_sites }}));
+      builtin.appendChild(c);
+    }}
+
+    if (match('volume booster audio sound 600% limiter', null)) {{
+      const pct = st.volume_boost_pct ?? 100;
+      const lim = st.volume_boost_limiter !== false;
+      const c = document.createElement('div'); c.className = 'card';
+      c.innerHTML = `<div class="card-top"><div class="ext-icon blue"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg></div><div class="card-meta"><div class="card-title">Sequoia Volume Booster <span class="ver">v1.0 · Built-in &amp; MV3</span></div><div class="card-desc">Boost any video/audio up to 600% with a studio soft-knee peak limiter so sound stays crystal clear with zero clipping.</div></div></div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:4px;"><input type="range" id="ext-vb-sl" min="100" max="600" step="10" value="${{pct}}" style="flex:1;accent-color:var(--accent);" /><strong id="ext-vb-val" style="min-width:44px;text-align:right;font-size:12.6px;">${{pct}}%</strong></div>
+        <div class="card-foot"><span class="badge emerald">${{st.volume_boost_enabled ? (pct + '% · ' + (lim ? 'Limiter On' : 'Raw')) : 'Ready'}}</span><div style="display:flex;gap:8px;align-items:center;"><button class="btn" style="height:30px;padding:0 11px;font-size:11.6px;" id="cfg-vol">Configure</button><button class="switch accent ${{st.volume_boost_enabled ? 'on' : ''}}" id="sw-vol"></button></div></div>`;
+      c.querySelector('#cfg-vol').addEventListener('click', () => send({{ type: 'toggle_panel', panel: 'extensions' }}));
+      c.querySelector('#sw-vol').addEventListener('click', () => send({{ type: 'set_volume_booster', enabled: !st.volume_boost_enabled, boost: pct, limiter: lim }}));
+      const sl = c.querySelector('#ext-vb-sl');
+      sl.addEventListener('input', () => {{
+        const v = Number(sl.value);
+        c.querySelector('#ext-vb-val').textContent = v + '%';
+        send({{ type: 'set_volume_booster', enabled: v > 100 ? true : !!st.volume_boost_enabled, boost: v, limiter: lim }});
+      }});
       builtin.appendChild(c);
     }}
 
@@ -1967,28 +2147,296 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
     )
 }
 
+pub fn render_welcome_html(state_json: &str) -> String {
+    format!(
+        r####"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Welcome to Sequoia</title>
+<style>
+  :root {{
+    --bg: #0c0e13; --surface: #141720; --card: #191d28; --hover: #212636;
+    --border: rgba(255,255,255,0.10); --text: #f3f5fa; --text-2: #9aa3b8;
+    --accent: #3b82f6; --accent-soft: rgba(59,130,246,0.22); --accent-border: rgba(59,130,246,0.65); --accent-text: #ffffff;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }}
+  * {{ box-sizing: border-box; margin: 0; padding: 0; user-select: none; }}
+  html, body {{
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    transition: background 280ms var(--ease);
+  }}
+  .ambient {{
+    position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(60% 55% at 50% 10%, var(--accent-soft), transparent 70%);
+    opacity: 0.9; transition: background 280ms var(--ease);
+  }}
+  .shell {{
+    position: relative; width: 100%; height: 100%;
+    display: grid; place-items: center; padding: 28px;
+  }}
+  .panel {{
+    width: min(680px, 100%); background: var(--surface);
+    border: 1px solid var(--border); border-radius: 26px;
+    padding: 36px 38px 30px 38px;
+    box-shadow: 0 28px 80px rgba(0,0,0,0.45);
+    display: flex; flex-direction: column; gap: 22px;
+    animation: rise 420ms var(--ease);
+  }}
+  @keyframes rise {{ from {{ opacity: 0; transform: translateY(14px) scale(0.985); }} to {{ opacity: 1; transform: translateY(0) scale(1); }} }}
+  .brand {{ display: flex; align-items: center; gap: 14px; }}
+  .orb {{
+    width: 48px; height: 48px; border-radius: 15px;
+    background: var(--accent-soft); border: 1px solid var(--accent-border);
+    display: grid; place-items: center; color: var(--accent);
+  }}
+  h1 {{ font-size: 28px; font-weight: 700; letter-spacing: -0.03em; }}
+  .sub {{ font-size: 13.6px; color: var(--text-2); margin-top: 3px; }}
+  .dots {{ display: flex; gap: 6px; margin-left: auto; }}
+  .dot {{ width: 8px; height: 8px; border-radius: 99px; background: rgba(255,255,255,0.16); transition: width 220ms var(--ease), background 220ms var(--ease); }}
+  .dot.active {{ width: 24px; background: var(--accent); }}
+  .step {{ display: none; flex-direction: column; gap: 14px; min-height: 225px; }}
+  .step.active {{ display: flex; animation: fadeIn 260ms var(--ease); }}
+  @keyframes fadeIn {{ from {{ opacity: 0; transform: translateY(8px); }} to {{ opacity: 1; transform: translateY(0); }} }}
+  .label {{ font-size: 12.2px; font-weight: 600; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.06em; }}
+  .swatches {{ display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }}
+  .swatch {{
+    width: 44px; height: 44px; border-radius: 14px; border: 2px solid rgba(255,255,255,0.16);
+    cursor: pointer; transition: transform 160ms var(--ease), border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+  }}
+  .swatch:hover {{ transform: scale(1.08); }}
+  .swatch.active {{ border-color: #fff; box-shadow: 0 0 0 3px var(--accent-soft); transform: scale(1.06); }}
+  .color-pick {{ width: 44px; height: 44px; border: 0; border-radius: 14px; background: transparent; cursor: pointer; }}
+  .preview-box {{
+    margin-top: 6px; padding: 14px 16px; border-radius: 16px;
+    background: var(--card); border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }}
+  .preview-pill {{
+    padding: 6px 14px; border-radius: 999px; background: var(--accent); color: var(--accent-text);
+    font-size: 12px; font-weight: 600;
+  }}
+  .seg {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }}
+  .seg.four {{ grid-template-columns: repeat(4, 1fr); }}
+  .choice {{
+    height: 44px; border-radius: 13px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); font-size: 13px; font-weight: 550;
+    cursor: pointer; transition: background 140ms var(--ease), border-color 140ms var(--ease);
+  }}
+  .choice:hover {{ background: var(--hover); }}
+  .choice.active {{ background: var(--accent-soft); border-color: var(--accent-border); color: #fff; }}
+  .trow {{
+    padding: 13px 16px; border-radius: 14px; background: var(--card); border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  }}
+  .trow strong {{ display: block; font-size: 13.5px; }}
+  .trow span {{ display: block; font-size: 12px; color: var(--text-2); margin-top: 2px; }}
+  .switch {{
+    width: 44px; height: 25px; border-radius: 999px; border: 0;
+    background: rgba(255,255,255,0.16); position: relative; cursor: pointer; flex-shrink: 0;
+    transition: background 180ms var(--ease);
+  }}
+  .switch::after {{
+    content: ""; position: absolute; top: 3px; left: 3px; width: 19px; height: 19px;
+    border-radius: 50%; background: #fff; transition: transform 180ms var(--ease);
+  }}
+  .switch.on {{ background: var(--accent); }}
+  .switch.on::after {{ transform: translateX(19px); }}
+  .foot {{ display: flex; align-items: center; justify-content: space-between; padding-top: 10px; border-top: 1px solid var(--border); }}
+  .btn {{
+    height: 42px; padding: 0 20px; border-radius: 13px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); font-size: 13.2px; font-weight: 600;
+    cursor: pointer; transition: background 140ms var(--ease), transform 140ms var(--ease);
+  }}
+  .btn:hover {{ background: var(--hover); }}
+  .btn:active {{ transform: scale(0.97); }}
+  .btn-primary {{ background: var(--accent); border-color: transparent; color: var(--accent-text); }}
+  .btn-primary:hover {{ filter: brightness(1.08); background: var(--accent); }}
+  .skip {{ background: transparent; border: 0; color: var(--text-2); font-size: 12.6px; cursor: pointer; }}
+  .skip:hover {{ color: #fff; }}
+</style>
+</head>
+<body>
+<div class="ambient"></div>
+<div class="shell">
+  <div class="panel">
+    <div class="brand">
+      <div class="orb"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L6.5 10h2.8L5 16h5.5v5h3v-5H19l-4.3-6h2.8L12 2z"/></svg></div>
+      <div>
+        <h1>Welcome to Sequoia</h1>
+        <div class="sub">Personalize your fast, distraction-free browser in seconds.</div>
+      </div>
+      <div class="dots"><div class="dot active" id="d0"></div><div class="dot" id="d1"></div><div class="dot" id="d2"></div></div>
+    </div>
+
+    <div class="step active" id="step-0">
+      <div class="label">Choose Your Theme Color</div>
+      <div class="swatches" id="swatches"></div>
+      <div class="preview-box">
+        <div>
+          <strong style="font-size:14px;" id="theme-name">Obsidian</strong>
+          <div style="font-size:12px;color:var(--text-2);margin-top:2px;">Tints the background, sidebar, menus, and accents everywhere live.</div>
+        </div>
+        <span class="preview-pill">Live Preview</span>
+      </div>
+    </div>
+
+    <div class="step" id="step-1">
+      <div class="label">Sidebar Position</div>
+      <div class="seg">
+        <button class="choice" data-side="left">Left Sidebar</button>
+        <button class="choice" data-side="right">Right Sidebar</button>
+      </div>
+      <div class="label" style="margin-top:6px;">Default Search Engine</div>
+      <div class="seg four">
+        <button class="choice" data-eng="duckduckgo">DuckDuckGo</button>
+        <button class="choice" data-eng="google">Google</button>
+        <button class="choice" data-eng="brave">Brave</button>
+        <button class="choice" data-eng="bing">Bing</button>
+      </div>
+      <div class="label" style="margin-top:6px;">New Tab Clock Format</div>
+      <div class="seg">
+        <button class="choice" data-c24="0">12-Hour (AM/PM)</button>
+        <button class="choice" data-c24="1">24-Hour</button>
+      </div>
+    </div>
+
+    <div class="step" id="step-2">
+      <div class="label">Built-in Power-ups</div>
+      <div class="trow"><div><strong>uBlock Shield</strong><span>Blocks ads &amp; trackers at the network level. DRM-safe.</span></div><button class="switch on" id="sw-ab"></button></div>
+      <div class="trow"><div><strong>Sequoia Dark</strong><span>Smart color-preserving dark mode across websites &amp; maps.</span></div><button class="switch on" id="sw-dk"></button></div>
+      <div class="trow"><div><strong>Volume Booster (up to 600%)</strong><span>Studio peak-limited boost for crystal clear louder audio.</span></div><button class="switch" id="sw-vb"></button></div>
+    </div>
+
+    <div class="foot">
+      <button class="skip" id="skip-btn">Skip setup</button>
+      <div style="display:flex;gap:10px;">
+        <button class="btn" id="back-btn" style="display:none;">Back</button>
+        <button class="btn btn-primary" id="next-btn">Continue</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  const send = (p) => window.ipc.postMessage(JSON.stringify(p));
+  let st = {state_json};
+  let step = 0;
+  const THEMES = [
+    ['', '#0c0e13', 'Obsidian'],
+    ['#2563eb', '#2563eb', 'Sapphire'],
+    ['#10b981', '#10b981', 'Pine'],
+    ['#8b5cf6', '#8b5cf6', 'Plum'],
+    ['#f43f5e', '#f43f5e', 'Rose'],
+    ['#f59e0b', '#f59e0b', 'Amber'],
+    ['#06b6d4', '#06b6d4', 'Ocean'],
+    ['#6366f1', '#6366f1', 'Indigo'],
+  ];
+
+  function applyTheme(hex) {{
+    const root = document.documentElement.style;
+    if (!hex || hex.length !== 7 || hex[0] !== '#') {{
+      ['--bg','--surface','--card','--hover','--border','--accent','--accent-soft','--accent-border','--accent-text'].forEach(k => root.removeProperty(k));
+      return;
+    }}
+    const n = parseInt(hex.slice(1), 16), r = ((n>>16)&255)/255, g = ((n>>8)&255)/255, b = (n&255)/255;
+    const max = Math.max(r,g,b), min = Math.min(r,g,b), d = max-min, l = (max+min)/2;
+    let h = 0, s = 0; if (d > 0.0001) {{ s = d/(1-Math.abs(2*l-1)); h = max===r ? ((g-b)/d+(g<b?6:0))*60 : max===g ? ((b-r)/d+2)*60 : ((r-g)/d+4)*60; }}
+    const ts = Math.round(Math.max(18, Math.min(44, s*46))), bs = Math.round(Math.max(24, Math.min(68, s*65)));
+    const lum = 0.2126*r + 0.7152*g + 0.0722*b;
+    root.setProperty('--bg', `hsl(${{Math.round(h)}}, ${{ts}}%, 7%)`);
+    root.setProperty('--surface', `hsl(${{Math.round(h)}}, ${{ts}}%, 11%)`);
+    root.setProperty('--card', `hsl(${{Math.round(h)}}, ${{ts}}%, 14.5%)`);
+    root.setProperty('--hover', `hsl(${{Math.round(h)}}, ${{ts}}%, 19%)`);
+    root.setProperty('--border', `hsla(${{Math.round(h)}}, ${{bs}}%, 72%, 0.16)`);
+    root.setProperty('--accent', hex);
+    root.setProperty('--accent-soft', `rgba(${{(n>>16)&255}},${{(n>>8)&255}},${{n&255}},0.22)`);
+    root.setProperty('--accent-border', `rgba(${{(n>>16)&255}},${{(n>>8)&255}},${{n&255}},0.65)`);
+    root.setProperty('--accent-text', lum > 0.62 ? '#0c0e13' : '#ffffff');
+  }}
+
+  function render() {{
+    applyTheme(st.theme_color || '');
+    const sw = document.getElementById('swatches');
+    sw.innerHTML = THEMES.map(([v, bg, name]) => `<button class="swatch ${{(st.theme_color || '').toLowerCase() === v.toLowerCase() ? 'active' : ''}}" data-v="${{v}}" title="${{name}}" style="background:${{bg}};"></button>`).join('') + `<input type="color" class="color-pick" id="pick" value="${{st.theme_color || '#2563eb'}}" title="Custom color" />`;
+    const match = THEMES.find(t => t[0].toLowerCase() === (st.theme_color || '').toLowerCase());
+    document.getElementById('theme-name').textContent = match ? match[2] : (st.theme_color || 'Custom').toUpperCase();
+    sw.querySelectorAll('.swatch').forEach(b => b.addEventListener('click', () => {{ st.theme_color = b.dataset.v; send({{ type: 'set_theme_color', color: st.theme_color }}); render(); }}));
+    sw.querySelector('#pick').addEventListener('input', (e) => {{ st.theme_color = e.target.value; send({{ type: 'set_theme_color', color: st.theme_color }}); applyTheme(st.theme_color); document.getElementById('theme-name').textContent = st.theme_color.toUpperCase(); }});
+
+    document.querySelectorAll('[data-side]').forEach(b => b.classList.toggle('active', (st.sidebar_side || 'left') === b.dataset.side));
+    document.querySelectorAll('[data-eng]').forEach(b => b.classList.toggle('active', (st.search_engine || 'duckduckgo') === b.dataset.eng));
+    document.querySelectorAll('[data-c24]').forEach(b => b.classList.toggle('active', Boolean(st.clock_24h) === (b.dataset.c24 === '1')));
+    document.getElementById('sw-ab').classList.toggle('on', st.adblock_enabled !== false);
+    document.getElementById('sw-dk').classList.toggle('on', st.dark_mode_sites !== false);
+    document.getElementById('sw-vb').classList.toggle('on', !!st.volume_boost_enabled);
+
+    for (let i = 0; i < 3; i++) {{
+      document.getElementById('step-' + i).classList.toggle('active', i === step);
+      document.getElementById('d' + i).classList.toggle('active', i === step);
+    }}
+    document.getElementById('back-btn').style.display = step > 0 ? 'inline-flex' : 'none';
+    document.getElementById('next-btn').textContent = step === 2 ? 'Start Browsing' : 'Continue';
+  }}
+
+  document.querySelectorAll('[data-side]').forEach(b => b.addEventListener('click', () => {{ st.sidebar_side = b.dataset.side; send({{ type: 'set_sidebar_side', side: st.sidebar_side }}); render(); }}));
+  document.querySelectorAll('[data-eng]').forEach(b => b.addEventListener('click', () => {{ st.search_engine = b.dataset.eng; send({{ type: 'set_search_engine', engine: st.search_engine }}); render(); }}));
+  document.querySelectorAll('[data-c24]').forEach(b => b.addEventListener('click', () => {{ st.clock_24h = b.dataset.c24 === '1'; send({{ type: 'set_clock_24h', enabled: st.clock_24h }}); render(); }}));
+  document.getElementById('sw-ab').addEventListener('click', () => {{ st.adblock_enabled = !(st.adblock_enabled !== false); send({{ type: 'set_adblock_enabled', enabled: st.adblock_enabled }}); render(); }});
+  document.getElementById('sw-dk').addEventListener('click', () => {{ st.dark_mode_sites = !(st.dark_mode_sites !== false); send({{ type: 'set_dark_mode_sites', enabled: st.dark_mode_sites }}); render(); }});
+  document.getElementById('sw-vb').addEventListener('click', () => {{ st.volume_boost_enabled = !st.volume_boost_enabled; send({{ type: 'set_volume_booster', enabled: st.volume_boost_enabled, boost: st.volume_boost_enabled ? 150 : 100, limiter: true }}); render(); }});
+  document.getElementById('back-btn').addEventListener('click', () => {{ if (step > 0) {{ step--; render(); }} }});
+  document.getElementById('next-btn').addEventListener('click', () => {{ if (step < 2) {{ step++; render(); }} else send({{ type: 'complete_onboarding' }}); }});
+  document.getElementById('skip-btn').addEventListener('click', () => send({{ type: 'complete_onboarding' }}));
+  render();
+</script>
+</body>
+</html>
+"####
+    )
+}
+
 pub const CONTENT_INIT_SCRIPT: &str = r####"
 (function() {
   if (window.__SEQUOIA_SHORTCUTS__) return;
   window.__SEQUOIA_SHORTCUTS__ = true;
   const send = (p) => { try { window.ipc && window.ipc.postMessage(JSON.stringify(p)); } catch (_) {} };
-  window.addEventListener('mousedown', (e) => {
-    if (e.button !== 0 || (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
-    const edge = 6;
-    const nearW = e.clientX <= edge;
-    const nearE = e.clientX >= window.innerWidth - edge;
+  window.__SQ_CHROME_INFO__ = window.__SQ_CHROME_INFO__ || { left: true, right: true, max: false };
+  function edgeHit(e) {
+    const info = window.__SQ_CHROME_INFO__ || { left: true, right: true, max: false };
+    if (info.max) return null;
+    const edge = 7;
+    const nearW = info.left && e.clientX <= edge;
+    const nearE = info.right && e.clientX >= window.innerWidth - edge;
     const nearN = e.clientY <= edge;
     const nearS = e.clientY >= window.innerHeight - edge;
-    let dir = '';
-    if (nearN && nearW) dir = 'NorthWest';
-    else if (nearN && nearE) dir = 'NorthEast';
-    else if (nearS && nearW) dir = 'SouthWest';
-    else if (nearS && nearE) dir = 'SouthEast';
-    else if (nearE) dir = 'East';
-    else if (nearW) dir = 'West';
-    else if (nearS) dir = 'South';
-    else if (nearN) dir = 'North';
-    if (dir) { send({ type: 'resize_window', dir }); }
+    if (nearN && nearW) return ['NorthWest', 'nwse-resize'];
+    if (nearN && nearE) return ['NorthEast', 'nesw-resize'];
+    if (nearS && nearW) return ['SouthWest', 'nesw-resize'];
+    if (nearS && nearE) return ['SouthEast', 'nwse-resize'];
+    if (nearE) return ['East', 'ew-resize'];
+    if (nearW) return ['West', 'ew-resize'];
+    if (nearS) return ['South', 'ns-resize'];
+    if (nearN) return ['North', 'ns-resize'];
+    return null;
+  }
+  let lastEdgeCursor = '';
+  window.addEventListener('mousemove', (e) => {
+    const skip = e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]');
+    const hit = skip ? null : edgeHit(e);
+    const next = hit ? hit[1] : '';
+    if (next !== lastEdgeCursor) {
+      lastEdgeCursor = next;
+      if (document.documentElement) document.documentElement.style.cursor = next;
+    }
+  }, { passive: true });
+  window.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
+    const hit = edgeHit(e);
+    if (hit) { send({ type: 'resize_window', dir: hit[0] }); }
   }, true);
   window.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;

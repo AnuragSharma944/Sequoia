@@ -3,6 +3,7 @@ use url::Url;
 
 pub const NEWTAB_URL: &str = "http://rustbrowser.localhost/newtab";
 pub const EXTENSIONS_URL: &str = "http://rustbrowser.localhost/extensions";
+pub const WELCOME_URL: &str = "http://rustbrowser.localhost/welcome";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -46,11 +47,19 @@ pub fn is_extensions_url(url: &str) -> bool {
         || url == "rust://extensions"
 }
 
+pub fn is_welcome_url(url: &str) -> bool {
+    url.starts_with("http://rustbrowser.localhost/welcome")
+        || url.starts_with("https://rustbrowser.localhost/welcome")
+        || url == "sequoia://welcome"
+}
+
 pub fn display_url(url: &str) -> String {
     if is_newtab_url(url) {
         String::new()
     } else if is_extensions_url(url) {
         "sequoia://extensions".to_string()
+    } else if is_welcome_url(url) {
+        "sequoia://welcome".to_string()
     } else {
         url.to_string()
     }
@@ -73,6 +82,9 @@ pub fn normalize_input(input: &str, search_engine: &str) -> String {
     }
     if trimmed == "sequoia://extensions" || trimmed == "rust://extensions" || trimmed == "extensions" {
         return EXTENSIONS_URL.to_string();
+    }
+    if trimmed == "sequoia://welcome" || trimmed == "welcome" {
+        return WELCOME_URL.to_string();
     }
 
     if trimmed.starts_with("http://")

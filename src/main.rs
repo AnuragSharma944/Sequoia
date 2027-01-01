@@ -7,10 +7,12 @@ mod downloader;
 mod storage;
 mod suggest;
 mod ui;
+mod volume;
 
 use adblock::{AdBlockSnapshot, AdBlocker, UBLOCK_COSMETIC_SCRIPT, extract_host};
-use browser::{EXTENSIONS_URL, NEWTAB_URL, SidePanel, TabMeta, display_url, is_extensions_url, is_newtab_url, normalize_input};
+use browser::{EXTENSIONS_URL, NEWTAB_URL, WELCOME_URL, SidePanel, TabMeta, display_url, is_extensions_url, is_newtab_url, is_welcome_url, normalize_input};
 use darkmode::DarkModeConfig;
+use volume::VolumeBoosterConfig;
 use downloader::{DownloadMode, Downloader, DownloaderSnapshot};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -183,6 +185,9 @@ enum PanelMsg {
     SetDarkModeSites { enabled: bool },
     SetDarkModeTuning { brightness: u32, contrast: u32 },
     ToggleDarkModeHost { domain: String },
+    SetVolumeBooster { enabled: bool, boost: u32, limiter: bool },
+    SetThemeColor { color: String },
+    OpenWelcomePage,
     SetSidebarSide { side: String },
     SetAccentMode { mode: String },
     SetAccentColor { color: String },
@@ -216,6 +221,12 @@ enum ContentMsg {
     RemoveHomeShortcut { url: String },
     SetAdblockEnabled { enabled: bool },
     SetDarkModeSites { enabled: bool },
+    SetVolumeBooster { enabled: bool, boost: u32, limiter: bool },
+    SetThemeColor { color: String },
+    SetSidebarSide { side: String },
+    SetSearchEngine { engine: String },
+    SetClock24h { enabled: bool },
+    CompleteOnboarding,
     InstallDlTools,
     DownloadMedia { url: String, mode: DownloadMode },
     OpenDownloadsDir,
@@ -241,6 +252,10 @@ struct ExtPagePayload {
     adblock: AdBlockSnapshot,
     downloader: DownloaderSnapshot,
     dark_mode_sites: bool,
+    volume_boost_enabled: bool,
+    volume_boost_pct: u32,
+    volume_boost_limiter: bool,
+    theme_color: String,
     accent_mode: String,
     accent_color: String,
     wallpaper_accent_color: String,
@@ -278,6 +293,7 @@ struct ChromeSyncPayload {
     reduced_motion: bool,
     sidebar_collapsed: bool,
     sidebar_side: String,
+    theme_color: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -296,6 +312,10 @@ struct PanelSyncPayload {
     dark_mode_disabled_hosts: Vec<String>,
     dark_mode_brightness: u32,
     dark_mode_contrast: u32,
+    volume_boost_enabled: bool,
+    volume_boost_pct: u32,
+    volume_boost_limiter: bool,
+    theme_color: String,
     sidebar_side: String,
     accent_mode: String,
     accent_color: String,
@@ -473,6 +493,10 @@ fn build_ext_page_json(
     adblock: &AdBlocker,
     downloader: &Downloader,
     dark_mode_sites: bool,
+    volume_boost_enabled: bool,
+    volume_boost_pct: u32,
+    volume_boost_limiter: bool,
+    theme_color: &str,
     accent_mode: &str,
     accent_color: &str,
     wallpaper_accent_color: &str,
@@ -489,6 +513,10 @@ fn build_ext_page_json(
         adblock: adblock.snapshot(0, ""),
         downloader: downloader.snapshot(),
         dark_mode_sites,
+        volume_boost_enabled,
+        volume_boost_pct,
+        volume_boost_limiter,
+        theme_color: theme_color.to_string(),
         accent_mode: accent_mode.to_string(),
         accent_color: accent_color.to_string(),
         wallpaper_accent_color: wallpaper_accent_color.to_string(),
@@ -497,6 +525,33 @@ fn build_ext_page_json(
         store_catalog,
     };
     serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())
+}
+
+fn volume_config_from_storage(storage: &Storage) -> VolumeBoosterConfig {
+    VolumeBoosterConfig {
+        enabled: storage.data.volume_boost_enabled,
+        boost: storage.data.volume_boost_pct.clamp(100, 600),
+        limiter: storage.data.volume_boost_limiter,
+    }
+}
+
+fn apply_volume_booster_to_all_tabs(tabs: &HashMap<u64, Tab>, storage: &Storage) {
+    let script = volume_config_from_storage(storage).build_apply_script();
+    for tab in tabs.values() {
+        let _ = tab.webview.evaluate_script(&script);
+    }
+}
+
+fn build_welcome_json(storage: &Storage) -> String {
+    serde_json::json!({
+        "theme_color": storage.data.theme_color,
+        "sidebar_side": normalized_sidebar_side(&storage.data.sidebar_side),
+        "search_engine": storage.data.search_engine,
+        "clock_24h": storage.data.home_config.clock_24h,
+        "adblock_enabled": storage.data.adblock_enabled,
+        "dark_mode_sites": storage.data.dark_mode_sites,
+        "volume_boost_enabled": storage.data.volume_boost_enabled,
+    }).to_string()
 }
 
 fn dark_config_from_storage(storage: &Storage) -> DarkModeConfig {
@@ -527,6 +582,10 @@ fn sync_open_ext_pages(
         adblock,
         downloader,
         storage.data.dark_mode_sites,
+        storage.data.volume_boost_enabled,
+        storage.data.volume_boost_pct,
+        storage.data.volume_boost_limiter,
+        &storage.data.theme_color,
         &storage.data.accent_mode,
         &storage.data.accent_color,
         &storage.data.wallpaper_accent_color,
@@ -582,6 +641,7 @@ fn sync_chrome_views(
         reduced_motion: storage.data.reduced_motion,
         sidebar_collapsed: storage.data.sidebar_collapsed,
         sidebar_side: side.to_string(),
+        theme_color: storage.data.theme_color.clone(),
     };
     if let Ok(json) = serde_json::to_string(&payload) {
         let _ = sidebar.evaluate_script(&format!("window.__SIDEBAR_SYNC__ && window.__SIDEBAR_SYNC__({json});"));
@@ -589,8 +649,9 @@ fn sync_chrome_views(
     }
     let blocked_count = adblock.tab_blocked_count(active_id);
     let collapsed = storage.data.sidebar_collapsed;
+    let theme_color = storage.data.theme_color.replace('\'', "");
     let _ = menu.evaluate_script(&format!(
-        "window.__MENU_SYNC__ && window.__MENU_SYNC__({{blocked_count:{blocked_count},sidebar_collapsed:{collapsed},sidebar_side:'{side}'}});"
+        "window.__MENU_SYNC__ && window.__MENU_SYNC__({{blocked_count:{blocked_count},sidebar_collapsed:{collapsed},sidebar_side:'{side}',theme_color:'{theme_color}'}});"
     ));
 }
 
@@ -646,6 +707,10 @@ fn sync_panel(
         dark_mode_disabled_hosts: storage.data.dark_mode_disabled_hosts.clone(),
         dark_mode_brightness: storage.data.dark_mode_brightness,
         dark_mode_contrast: storage.data.dark_mode_contrast,
+        volume_boost_enabled: storage.data.volume_boost_enabled,
+        volume_boost_pct: storage.data.volume_boost_pct,
+        volume_boost_limiter: storage.data.volume_boost_limiter,
+        theme_color: storage.data.theme_color.clone(),
         sidebar_side: normalized_sidebar_side(&storage.data.sidebar_side).to_string(),
         accent_mode: storage.data.accent_mode.clone(),
         accent_color: storage.data.accent_color.clone(),
@@ -763,8 +828,22 @@ fn layout_all(
 
     let is_max = window.is_maximized();
     win_webview::set_window_corners(&window, !is_max && !fullscreen);
-    let _ = winctl_wv.evaluate_script(&format!("window.__SET_MAXIMIZED__ && window.__SET_MAXIMIZED__({is_max});"));
-    let _ = winctl_wv.evaluate_script(&format!("window.__SET_MENU_ACTIVE__ && window.__SET_MENU_ACTIVE__({menu_open});"));
+    let theme_color = storage.data.theme_color.replace('\'', "");
+    let _ = winctl_wv.evaluate_script(&format!(
+        "window.__APPLY_THEME__ && window.__APPLY_THEME__('{theme_color}');\
+         window.__SET_MAXIMIZED__ && window.__SET_MAXIMIZED__({is_max});\
+         window.__SET_MENU_ACTIVE__ && window.__SET_MENU_ACTIVE__({menu_open});"
+    ));
+    if let Some(active_tab) = tabs.get(&active_id) {
+        let sb_open = sidebar_pos > 0.05 && !fullscreen;
+        let sb_right = storage.data.sidebar_side == "right";
+        let left_outer = !sb_open || sb_right;
+        let right_outer = !sb_open || !sb_right;
+        let _ = active_tab.webview.evaluate_script(&format!(
+            "window.__SQ_CHROME_INFO__ = {{ left: {left_outer}, right: {right_outer}, max: {} }};",
+            is_max || fullscreen
+        ));
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -785,7 +864,7 @@ mod win_webview {
     };
     use windows::Win32::Foundation::{HWND, POINT};
     use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute};
-    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, ScreenToClient, SetWindowRgn};
     use windows::Win32::UI::WindowsAndMessaging::{
         GetCursorPos, GetForegroundWindow, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SetWindowPos,
@@ -793,10 +872,21 @@ mod win_webview {
     use windows_core::{BOOL, HSTRING, Interface, PWSTR};
     use wry::{WebView, WebViewExtWindows};
 
-    /// Native Windows 11 rounded corners when unmaximized, crisp square corners when maximized — ZERO black bar!
+    static LAST_RGN: std::sync::Mutex<(i32, i32, bool)> = std::sync::Mutex::new((0, 0, false));
+
+    /// Apple-style generous rounded corners (~18px logical radius) when unmaximized, crisp square when maximized!
     pub fn set_window_corners(window: &Window, rounded: bool) {
         unsafe {
             let hwnd = HWND(window.hwnd() as *mut _);
+            let size = window.inner_size();
+            let w = size.width as i32;
+            let h = size.height as i32;
+            if let Ok(mut last) = LAST_RGN.lock() {
+                if *last == (w, h, rounded) {
+                    return;
+                }
+                *last = (w, h, rounded);
+            }
             let pref: u32 = if rounded { 2 } else { 1 }; // DWMWCP_ROUND = 2, DWMWCP_DONOTROUND = 1
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -804,6 +894,13 @@ mod win_webview {
                 &pref as *const u32 as *const _,
                 std::mem::size_of::<u32>() as u32,
             );
+            if rounded && w > 20 && h > 20 {
+                let dia = (36.0 * window.scale_factor()).round() as i32; // ~18px Apple-like corner radius
+                let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, dia, dia);
+                let _ = SetWindowRgn(hwnd, Some(rgn), true);
+            } else {
+                let _ = SetWindowRgn(hwnd, None, true);
+            }
         }
     }
 
@@ -1007,6 +1104,11 @@ fn build_tab(
     let ext_dir_proto = extensions_dir.to_path_buf();
     let ext_cache_proto = cached_extensions.clone();
     let dark_proto = storage.data.dark_mode_sites;
+    let vb_en_proto = storage.data.volume_boost_enabled;
+    let vb_pct_proto = storage.data.volume_boost_pct;
+    let vb_lim_proto = storage.data.volume_boost_limiter;
+    let theme_proto = storage.data.theme_color.clone();
+    let welcome_proto = build_welcome_json(storage);
     let amode_proto = storage.data.accent_mode.clone();
     let acolor_proto = storage.data.accent_color.clone();
     let wp_accent_proto = storage.data.wallpaper_accent_color.clone();
@@ -1019,12 +1121,14 @@ fn build_tab(
     let (content_x, content_w, _, _) = content_bounds(w, storage);
 
     let dark_init_script = dark_config_from_storage(storage).build_init_script();
+    let volume_init_script = volume_config_from_storage(storage).build_init_script();
     let mut builder = WebViewBuilder::new_with_web_context(web_context)
         .with_bounds(rect(content_x, 0.0, content_w.max(100.0), h))
         .with_theme(theme)
         .with_initialization_script(ui::CONTENT_INIT_SCRIPT)
         .with_initialization_script(UBLOCK_COSMETIC_SCRIPT)
-        .with_initialization_script(dark_init_script);
+        .with_initialization_script(dark_init_script)
+        .with_initialization_script(volume_init_script);
 
     #[cfg(target_os = "windows")]
     {
@@ -1048,8 +1152,16 @@ fn build_tab(
             }
             if path.starts_with("/extensions") {
                 let list = ext_cache_proto.lock().map(|g| g.clone()).unwrap_or_default();
-                let json = build_ext_page_json(&ab_proto, &dl_proto, dark_proto, &amode_proto, &acolor_proto, &wp_accent_proto, &ext_dir_proto, &list);
+                let json = build_ext_page_json(&ab_proto, &dl_proto, dark_proto, vb_en_proto, vb_pct_proto, vb_lim_proto, &theme_proto, &amode_proto, &acolor_proto, &wp_accent_proto, &ext_dir_proto, &list);
                 let html = ui::render_extensions_page_html(&json);
+                return Response::builder()
+                    .status(StatusCode::OK)
+                    .header("Content-Type", HeaderValue::from_static("text/html; charset=utf-8"))
+                    .body(html.into_bytes().into())
+                    .unwrap();
+            }
+            if path.starts_with("/welcome") {
+                let html = ui::render_welcome_html(&welcome_proto);
                 return Response::builder()
                     .status(StatusCode::OK)
                     .header("Content-Type", HeaderValue::from_static("text/html; charset=utf-8"))
@@ -1098,9 +1210,10 @@ fn build_tab(
         id: tab_id, webview,
         title: if is_newtab_url(initial_url) { "New Tab".to_string() }
                else if is_extensions_url(initial_url) { "Extensions".to_string() }
+               else if is_welcome_url(initial_url) { "Welcome".to_string() }
                else { extract_host(initial_url).unwrap_or_else(|| "Loading...".to_string()) },
         url: initial_url.to_string(),
-        is_loading: !is_newtab_url(initial_url) && !is_extensions_url(initial_url),
+        is_loading: !is_newtab_url(initial_url) && !is_extensions_url(initial_url) && !is_welcome_url(initial_url),
         can_go_back: false, can_go_forward: false,
     }
 }
@@ -1273,8 +1386,9 @@ fn main() {
     let mut last_tick = Instant::now();
 
     let first_id = next_tab_id; next_tab_id += 1;
+    let first_url = if !storage.data.onboarding_done { WELCOME_URL } else { NEWTAB_URL };
     let first_tab = build_tab(
-        &window, &mut web_context, first_id, NEWTAB_URL,
+        &window, &mut web_context, first_id, first_url,
         adblock.clone(), downloader.clone(), newtab_data.clone(), media.clone(), &extensions_dir,
         cached_extensions.clone(), &storage, proxy.clone(),
     );
@@ -1692,6 +1806,41 @@ fn main() {
                             apply_dark_mode_to_all_tabs(&tabs, &storage);
                             need_panel = true;
                         }
+                        PanelMsg::SetVolumeBooster { enabled, boost, limiter } => {
+                            storage.data.volume_boost_enabled = enabled;
+                            storage.data.volume_boost_pct = boost.clamp(100, 600);
+                            storage.data.volume_boost_limiter = limiter;
+                            let _ = storage.save();
+                            apply_volume_booster_to_all_tabs(&tabs, &storage);
+                            need_panel = true;
+                            let list = cached_extensions.lock().map(|g| g.clone()).unwrap_or_default();
+                            sync_open_ext_pages(&tabs, &adblock, &downloader, &storage, &extensions_dir, &list);
+                        }
+                        PanelMsg::SetThemeColor { color } => {
+                            let clean = if color.is_empty() {
+                                String::new()
+                            } else if color.starts_with('#') && color.len() == 7 {
+                                color
+                            } else {
+                                storage.data.theme_color.clone()
+                            };
+                            storage.data.theme_color = clean;
+                            let _ = storage.save();
+                            need_chrome = true; need_panel = true; need_layout = true;
+                            let list = cached_extensions.lock().map(|g| g.clone()).unwrap_or_default();
+                            sync_open_ext_pages(&tabs, &adblock, &downloader, &storage, &extensions_dir, &list);
+                        }
+                        PanelMsg::OpenWelcomePage => {
+                            open_panel = None; panel_offset = None;
+                            let id = next_tab_id; next_tab_id += 1;
+                            let tab = build_tab(
+                                &window, &mut web_context, id, WELCOME_URL,
+                                adblock.clone(), downloader.clone(), newtab_data.clone(), media.clone(), &extensions_dir,
+                                cached_extensions.clone(), &storage, proxy.clone(),
+                            );
+                            tabs.insert(id, tab); tab_order.push(id); active_tab_id = id;
+                            need_layout = true; need_chrome = true;
+                        }
                         PanelMsg::ToggleDarkModeHost { domain } => {
                             let clean = domain.trim().to_ascii_lowercase().trim_start_matches("www.").to_string();
                             if !clean.is_empty() {
@@ -1841,6 +1990,24 @@ fn main() {
                         ContentMsg::RemoveHomeShortcut { url } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::RemoveHomeShortcut { url })); }
                         ContentMsg::SetAdblockEnabled { enabled } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetAdblockEnabled { enabled })); }
                         ContentMsg::SetDarkModeSites { enabled } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetDarkModeSites { enabled })); }
+                        ContentMsg::SetVolumeBooster { enabled, boost, limiter } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetVolumeBooster { enabled, boost, limiter })); }
+                        ContentMsg::SetThemeColor { color } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetThemeColor { color })); }
+                        ContentMsg::SetSidebarSide { side } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetSidebarSide { side })); }
+                        ContentMsg::SetSearchEngine { engine } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetSearchEngine { engine })); }
+                        ContentMsg::SetClock24h { enabled } => {
+                            storage.data.home_config.clock_24h = enabled;
+                            let _ = storage.save();
+                            refresh_newtab_shared(&storage, &newtab_data);
+                            need_panel = true;
+                        }
+                        ContentMsg::CompleteOnboarding => {
+                            storage.data.onboarding_done = true;
+                            let _ = storage.save();
+                            if let Some(tab) = tabs.get(&active_tab_id) {
+                                let _ = tab.webview.load_url(NEWTAB_URL);
+                            }
+                            need_chrome = true;
+                        }
                         ContentMsg::InstallDlTools => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::InstallDlTools)); }
                         ContentMsg::DownloadMedia { url, mode } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::DownloadMedia { url, mode })); }
                         ContentMsg::OpenDownloadsDir => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::OpenDownloadsDir)); }
@@ -1889,6 +2056,7 @@ fn main() {
                             t.title = if title.trim().is_empty() {
                                 if is_newtab_url(&t.url) { "New Tab".to_string() }
                                 else if is_extensions_url(&t.url) { "Extensions".to_string() }
+                                else if is_welcome_url(&t.url) { "Welcome".to_string() }
                                 else { extract_host(&t.url).unwrap_or_else(|| "New Tab".to_string()) }
                             } else { title.clone() };
                             if !is_newtab_url(&t.url) && !is_extensions_url(&t.url) { storage.update_history_title(&t.url, &t.title); }
@@ -1904,6 +2072,7 @@ fn main() {
                             adblock.set_tab_host(tab_id, &url);
                             if is_newtab_url(&url) { t.title = "New Tab".to_string(); }
                             else if is_extensions_url(&url) { t.title = "Extensions".to_string(); }
+                            else if is_welcome_url(&url) { t.title = "Welcome".to_string(); }
                             need_chrome = true; need_layout = true;
                         }
                     }
@@ -1916,6 +2085,7 @@ fn main() {
                             adblock.set_tab_host(tab_id, &final_url);
                             if is_newtab_url(&final_url) { t.title = "New Tab".to_string(); }
                             else if is_extensions_url(&final_url) { t.title = "Extensions".to_string(); }
+                            else if is_welcome_url(&final_url) { t.title = "Welcome".to_string(); }
                             else { storage.record_history(&t.title, &final_url); }
                             if tab_id == active_tab_id {
                                 let wt = if is_newtab_url(&final_url) { "Sequoia".to_string() } else { format!("{} — Sequoia", t.title) };

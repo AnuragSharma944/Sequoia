@@ -94,6 +94,16 @@ pub struct PersistedData {
     #[serde(default = "default_dark_pct")]
     pub dark_mode_contrast: u32,
     #[serde(default)]
+    pub volume_boost_enabled: bool,
+    #[serde(default = "default_volume_pct")]
+    pub volume_boost_pct: u32,
+    #[serde(default = "default_true")]
+    pub volume_boost_limiter: bool,
+    #[serde(default)]
+    pub onboarding_done: bool,
+    #[serde(default)]
+    pub theme_color: String, // "" = default Obsidian, or "#rrggbb"
+    #[serde(default)]
     pub dismissed_suggestions: Vec<String>,
     #[serde(default = "default_accent_mode")]
     pub accent_mode: String, // "wallpaper" | "custom" | "off"
@@ -119,6 +129,14 @@ fn default_sidebar_side() -> String {
 
 fn default_dark_pct() -> u32 {
     100
+}
+
+fn default_volume_pct() -> u32 {
+    100
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_accent_mode() -> String {
@@ -163,6 +181,11 @@ impl Default for PersistedData {
             dark_mode_disabled_hosts: Vec::new(),
             dark_mode_brightness: 100,
             dark_mode_contrast: 100,
+            volume_boost_enabled: false,
+            volume_boost_pct: 100,
+            volume_boost_limiter: true,
+            onboarding_done: false,
+            theme_color: String::new(),
             dismissed_suggestions: Vec::new(),
             accent_mode: "wallpaper".to_string(),
             accent_color: "#3b82f6".to_string(),

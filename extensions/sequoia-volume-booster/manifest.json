@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Sequoia Volume Booster",
+  "version": "1.0.0",
+  "description": "Clean studio-quality audio volume booster up to 600% with transparent peak limiter to prevent clipping and distortion.",
+  "permissions": ["storage"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Sequoia Volume Booster"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["volume-booster.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}
