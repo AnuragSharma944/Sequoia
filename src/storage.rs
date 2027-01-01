@@ -107,6 +107,14 @@ pub struct PersistedData {
     pub download_dir: String, // "" = default Downloads\Sequoia
     #[serde(default)]
     pub pin_chrome: bool, // true = keep search bar + window controls permanently visible
+    #[serde(default = "default_startup_mode")]
+    pub startup_mode: String, // "start_new" | "continue" | "selected"
+    #[serde(default)]
+    pub startup_urls: Vec<String>,
+    #[serde(default)]
+    pub last_session_urls: Vec<String>,
+    #[serde(default)]
+    pub last_session_active: usize,
     #[serde(default)]
     pub dismissed_suggestions: Vec<String>,
     #[serde(default = "default_accent_mode")]
@@ -129,6 +137,10 @@ pub struct PersistedData {
 
 fn default_sidebar_side() -> String {
     "left".to_string()
+}
+
+fn default_startup_mode() -> String {
+    "start_new".to_string()
 }
 
 fn default_dark_pct() -> u32 {
@@ -192,6 +204,10 @@ impl Default for PersistedData {
             theme_color: String::new(),
             download_dir: String::new(),
             pin_chrome: false,
+            startup_mode: "start_new".to_string(),
+            startup_urls: Vec::new(),
+            last_session_urls: Vec::new(),
+            last_session_active: 0,
             dismissed_suggestions: Vec::new(),
             accent_mode: "wallpaper".to_string(),
             accent_color: "#3b82f6".to_string(),

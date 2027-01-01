@@ -2,7 +2,7 @@
 /// DWM overlay windows for 100% razor-sharp anti-aliased curves, soft shadows, and zero jagged edges.
 
 pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
-<html lang="en" data-side="left" data-motion="full">
+<html lang="en" data-side="left" data-motion="full" data-open="true">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -20,10 +20,11 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
     --ease: cubic-bezier(0.22, 1, 0.36, 1);
   }
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  @font-face { font-family: "Sequoia Emoji"; src: local("Segoe UI Emoji"); size-adjust: 120%; }
   html, body {
     width: 100%; height: 100%; overflow: hidden;
-    background: var(--bg); color: var(--text);
-    font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    background: transparent !important; color: var(--text);
+    font-family: "SF Pro Display", "SF Pro Text", "SF Pro Rounded", "Sequoia Emoji", "Segoe UI Emoji", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     font-size: 12.8px; -webkit-font-smoothing: antialiased;
   }
   html[data-motion="reduced"] * { transition-duration: 0.01ms !important; animation: none !important; }
@@ -34,8 +35,16 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
     padding: 8px 10px 10px 10px;
     background: var(--bg);
     border-right: 1px solid var(--border);
+    transform: translateX(-100%);
+    opacity: 0;
+    will-change: transform, opacity;
+    transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 150ms ease;
   }
-  html[data-side="right"] .sidebar { border-right: 0; border-left: 1px solid var(--border); }
+  html[data-side="right"] .sidebar {
+    border-right: 0; border-left: 1px solid var(--border);
+    transform: translateX(100%);
+  }
+  html[data-open="true"] .sidebar { transform: translateX(0); opacity: 1; }
 
   .top-grab {
     display: flex; align-items: center; justify-content: center;
@@ -78,9 +87,12 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
     background: transparent; color: var(--text-2);
     display: flex; align-items: center; gap: 9px;
     font-size: 12.4px; font-weight: 450; text-align: left; cursor: pointer;
-    transition: background 120ms var(--ease), color 120ms var(--ease), border-color 120ms var(--ease), transform 140ms var(--ease);
+    transition: background 120ms var(--ease), color 120ms var(--ease), border-color 120ms var(--ease), transform 140ms var(--ease), opacity 120ms ease;
     will-change: transform;
   }
+  .tab.dragging { opacity: 0.42; }
+  .tab.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+  .tab.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
   .tab:hover { background: var(--surface); color: var(--text); transform: translateX(2px); }
   .tab:active { transform: scale(0.975); }
   .tab.active { background: var(--active); border-color: var(--border); color: #fff; font-weight: 550; transform: translateX(0); }
@@ -193,6 +205,10 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
     const safeHost = encodeURIComponent(cleanHost);
     return `<img loading="lazy" decoding="async" src="https://www.google.com/s2/favicons?domain=${safeHost}&sz=64" alt="${letter}" referrerpolicy="no-referrer" onerror="this.replaceWith(document.createTextNode('${letter}'))" />`;
   }
+  let draggedTabId = null;
+  function clearDropHints() {
+    tabsWrap.querySelectorAll('.tab').forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'));
+  }
   function renderTabs(tabs, activeId) {
     const sig = tabs.map(t => `${t.id}:${t.title}:${t.host}:${t.is_loading ? 1 : 0}`).join('|') + '#' + activeId;
     if (sig === lastTabsSig) return; lastTabsSig = sig; tabsWrap.innerHTML = '';
@@ -200,6 +216,8 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
       const btn = document.createElement('button'); btn.type = 'button';
       btn.className = 'tab' + (tab.id === activeId ? ' active' : '');
       btn.title = tab.title || tab.url || 'New Tab';
+      btn.draggable = true;
+      btn.dataset.tid = String(tab.id);
       const dot = document.createElement('span'); dot.className = 'tab-dot' + (tab.is_loading ? ' loading' : '');
       if (!tab.is_loading) dot.innerHTML = iconForTab(tab);
       const title = document.createElement('span'); title.className = 'tab-title'; title.textContent = tab.title || 'New Tab';
@@ -208,6 +226,38 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
       close.addEventListener('click', (e) => { e.stopPropagation(); send({ type: 'close_tab', id: tab.id }); });
       btn.addEventListener('click', () => send({ type: 'switch_tab', id: tab.id }));
       btn.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); send({ type: 'close_tab', id: tab.id }); } });
+      btn.addEventListener('dragstart', (e) => {
+        draggedTabId = tab.id;
+        btn.classList.add('dragging');
+        if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(tab.id)); }
+      });
+      btn.addEventListener('dragover', (e) => {
+        if (draggedTabId === null || draggedTabId === tab.id) return;
+        e.preventDefault();
+        const rect = btn.getBoundingClientRect();
+        const before = (e.clientY - rect.top) < rect.height * 0.5;
+        btn.classList.toggle('drop-before', before);
+        btn.classList.toggle('drop-after', !before);
+      });
+      btn.addEventListener('dragleave', () => {
+        btn.classList.remove('drop-before', 'drop-after');
+      });
+      btn.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (draggedTabId === null || draggedTabId === tab.id) { clearDropHints(); draggedTabId = null; return; }
+        const rect = btn.getBoundingClientRect();
+        const before = (e.clientY - rect.top) < rect.height * 0.5;
+        const ids = (state?.tabs || []).map(t => t.id).filter(id => id !== draggedTabId);
+        let idx = ids.indexOf(tab.id);
+        if (idx < 0) idx = ids.length;
+        if (!before) idx += 1;
+        ids.splice(idx, 0, draggedTabId);
+        clearDropHints();
+        draggedTabId = null;
+        lastTabsSig = '';
+        send({ type: 'reorder_tabs', order: ids });
+      });
+      btn.addEventListener('dragend', () => { clearDropHints(); draggedTabId = null; });
       btn.appendChild(dot); btn.appendChild(title); btn.appendChild(close); tabsWrap.appendChild(btn);
     }
     const newRow = document.createElement('button'); newRow.type = 'button'; newRow.className = 'new-tab-row';
@@ -234,6 +284,9 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
     root.setProperty('--border', `hsla(${Math.round(h)}, ${bs}%, 72%, 0.16)`);
     root.setProperty('--accent', hex);
   }
+  window.__SIDEBAR_SET_OPEN__ = (open) => {
+    document.documentElement.dataset.open = open ? 'true' : 'false';
+  };
   window.__SIDEBAR_SYNC__ = (next) => {
     state = next;
     applyThemePalette(state.theme_color || '');
@@ -316,10 +369,11 @@ pub const TOPBAR_HTML: &str = r####"<!DOCTYPE html>
     --out: cubic-bezier(0.4, 0, 0.2, 1);
   }
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  @font-face { font-family: "Sequoia Emoji"; src: local("Segoe UI Emoji"); size-adjust: 120%; }
   html, body {
     width: 100%; height: 100%; overflow: hidden;
     background: transparent !important; color: var(--text);
-    font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    font-family: "SF Pro Display", "SF Pro Text", "SF Pro Rounded", "Sequoia Emoji", "Segoe UI Emoji", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     font-size: 13px; -webkit-font-smoothing: antialiased;
   }
   html[data-motion="reduced"] * { transition-duration: 0.01ms !important; }
@@ -488,10 +542,10 @@ pub const TOPBAR_HTML: &str = r####"<!DOCTYPE html>
       </span>
       <input id="address-input" type="text" spellcheck="false" autocomplete="off" placeholder="Search or enter website" />
       <div class="pill-right">
-        <button class="yt-dl-btn" id="yt-dl-btn" title="Download YouTube Video / Song (Highest Quality)">
+        <button class="yt-dl-btn" id="yt-dl-btn" title="Universal Downloader">
           <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>
         </button>
-        <button class="shield-pill" id="shield-btn" title="uBlock Shield">
+        <button class="shield-pill" id="shield-btn" title="Sequoia Shield">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           <span id="shield-count">0</span>
         </button>
@@ -798,9 +852,14 @@ pub const WINCTL_HTML: &str = r####"<!DOCTYPE html>
     transition: transform 300ms var(--spring), opacity 200ms var(--ease);
   }
   .wbtn {
+    position: relative;
     border: 0; border-radius: 50%; background: transparent; color: rgba(255,255,255,0.9);
     display: grid; place-items: center; cursor: pointer;
     transition: background 120ms var(--ease), color 120ms var(--ease), transform 140ms var(--ease);
+  }
+  .wbtn.has-update::after {
+    content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px;
+    border-radius: 50%; background: #3b82f6; box-shadow: 0 0 0 2px var(--surface);
   }
   .wbtn:hover { background: var(--hover); color: #fff; }
   .wbtn:active { transform: scale(0.88); }
@@ -835,6 +894,7 @@ pub const WINCTL_HTML: &str = r####"<!DOCTYPE html>
     root.setProperty('--border', `hsla(${Math.round(h)}, ${bs}%, 72%, 0.22)`);
   };
   window.__SET_MENU_ACTIVE__ = (open) => document.getElementById('menu-btn').classList.toggle('active', !!open);
+  window.__SET_UPDATE_BADGE__ = (avail) => document.getElementById('menu-btn').classList.toggle('has-update', !!avail);
   window.__SET_MAXIMIZED__ = (isMax) => {
     const icon = document.getElementById('max-icon'); const btn = document.getElementById('max-btn');
     if (isMax) { btn.title = 'Restore'; icon.innerHTML = '<rect x="1.8" y="3.8" width="6.5" height="6.5" rx="1.2"/><path d="M3.8 3.8V2.5a1 1 0 0 1 1-1h4.7a1 1 0 0 1 1 1v4.7a1 1 0 0 1-1 1H8.3"/>'; }
@@ -858,7 +918,8 @@ pub const MENU_HTML: &str = r####"<!DOCTYPE html>
 <style>
   :root { --surface: #14171f; --hover: #222734; --border: rgba(255,255,255,0.12); }
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
-  html, body { width: 100%; height: 100%; overflow: hidden; background: transparent !important; color: #f3f5fa; font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; font-size: 12.6px; -webkit-font-smoothing: antialiased; }
+  @font-face { font-family: "Sequoia Emoji"; src: local("Segoe UI Emoji"); size-adjust: 120%; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: transparent !important; color: #f3f5fa; font-family: "SF Pro Display", "SF Pro Text", "SF Pro Rounded", "Sequoia Emoji", "Segoe UI Emoji", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-size: 12.6px; -webkit-font-smoothing: antialiased; }
   .wrap { width: 100%; height: 100%; padding: 12px 24px 32px 24px; }
   .menu {
     width: 100%; height: 100%; padding: 7px; border-radius: 16px;
@@ -871,7 +932,7 @@ pub const MENU_HTML: &str = r####"<!DOCTYPE html>
   .mitem { width: 100%; height: 32px; border: 0; border-radius: 9px; background: transparent; color: rgba(243,245,250,0.92); display: flex; align-items: center; gap: 10px; padding: 0 10px; cursor: pointer; font-size: 12.4px; font-weight: 500; transition: background 120ms ease, color 120ms ease; }
   .mitem:hover { background: var(--hover); color: #fff; }
   .mitem svg { width: 14.5px; height: 14.5px; color: #8c95ab; flex-shrink: 0; }
-  .mitem .meta { margin-left: auto; font-size: 10.5px; color: #636b80; font-family: ui-monospace, Consolas, monospace; }
+  .mitem .meta { margin-left: auto; font-size: 10.5px; color: #636b80; font-family: "SF Mono", ui-monospace, Consolas, monospace; }
   .mitem .pill-badge { margin-left: auto; padding: 1px 7px; border-radius: 99px; background: rgba(255,255,255,0.10); color: #dce2ee; font-size: 10.5px; font-weight: 700; }
   .sep { height: 1px; background: rgba(255,255,255,0.08); margin: 4px 8px; }
 </style>
@@ -881,8 +942,8 @@ pub const MENU_HTML: &str = r####"<!DOCTYPE html>
   <div class="menu">
     <button class="mitem" data-act="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></button>
     <button class="mitem" data-act="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg><span>Customize Home Page</span></button>
-    <button class="mitem" data-act="adblock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>uBlock Shield</span><span class="pill-badge" id="shield-cnt">0</span></button>
-    <button class="mitem" data-act="extensions_page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span>Extensions</span></button>
+    <button class="mitem" data-act="adblock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>Sequoia Shield</span><span class="pill-badge" id="shield-cnt">0</span></button>
+    <button class="mitem" data-act="extensions_page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span>Sequoia Store</span></button>
     <button class="mitem" data-act="bookmarks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Bookmarks</span><span class="meta">Ctrl+B</span></button>
     <button class="mitem" data-act="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg><span>History</span><span class="meta">Ctrl+H</span></button>
     <div class="sep"></div>
@@ -891,6 +952,8 @@ pub const MENU_HTML: &str = r####"<!DOCTYPE html>
     <button class="mitem" data-act="toggle_sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg><span id="sb-label">Hide Sidebar</span><span class="meta">Ctrl+\</span></button>
     <button class="mitem" data-act="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search Bar</span><span class="meta">Ctrl+L</span></button>
     <button class="mitem" data-act="new_tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>New Tab</span><span class="meta">Ctrl+T</span></button>
+    <div class="sep"></div>
+    <button class="mitem" data-act="updates"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 12v4"/><path d="M12 16l2-2"/><path d="M12 16l-2-2"/></svg><span>Updates</span><span class="pill-badge" id="upd-badge" style="display:none;background:#3b82f6;color:#fff;">New</span></button>
   </div>
 </div>
 <script>
@@ -913,6 +976,8 @@ pub const MENU_HTML: &str = r####"<!DOCTYPE html>
     document.getElementById('pin-label').textContent = s.pin_chrome ? 'Auto-Hide Top Bar' : 'Always Show Top Bar';
     document.getElementById('sb-label').textContent = s.sidebar_collapsed ? 'Show Sidebar' : 'Hide Sidebar';
     document.getElementById('side-label').textContent = s.sidebar_side === 'right' ? 'Move Sidebar to Left' : 'Move Sidebar to Right';
+    const ub = document.getElementById('upd-badge');
+    if (ub) { ub.style.display = s.update_available ? 'inline-flex' : 'none'; ub.textContent = s.latest_version ? ('v' + s.latest_version) : 'New'; }
   };
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') send({ type: 'close' }); });
 </script>
@@ -935,8 +1000,10 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     --blue: #3b82f6; --green: #22c55e;
     --ease: cubic-bezier(0.22, 1, 0.36, 1);
   }
+  @font-face { font-family: "Sequoia Emoji"; src: local("Segoe UI Emoji"); size-adjust: 120%; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 100%; height: 100%; overflow: hidden; background: transparent !important; color: var(--text); font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; font-size: 13px; -webkit-font-smoothing: antialiased; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: transparent !important; color: var(--text); font-family: "SF Pro Display", "SF Pro Text", "SF Pro Rounded", "Sequoia Emoji", "Segoe UI Emoji", -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-size: 13px; -webkit-font-smoothing: antialiased; }
+  button, input, select, textarea { font-family: inherit; }
   html[data-motion="reduced"] * { transition-duration: 0.01ms !important; animation: none !important; }
 
   .wrap { width: 100%; height: 100%; padding: 32px; }
@@ -962,10 +1029,9 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
   }
   .rail-brand:active { cursor: grabbing; }
   .brand-mark {
-    width: 26px; height: 26px; border-radius: 8px;
-    background: linear-gradient(135deg, #143027, #0b1018);
-    border: 1px solid rgba(110,231,183,0.35);
-    display: grid; place-items: center;
+    width: 28px; height: 28px; border-radius: 8px;
+    overflow: hidden; flex-shrink: 0;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
   }
   .rail-brand h1 { font-size: 14.5px; font-weight: 700; letter-spacing: -0.02em; }
   .rail-brand span { font-size: 10.5px; color: var(--text-2); display: block; margin-top: 1px; }
@@ -999,11 +1065,20 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
   }
   .close-btn:hover { background: var(--hover); color: #fff; }
 
-  .content { flex: 1; overflow-y: auto; padding: 16px 24px 26px 24px; }
+  .content { flex: 1; overflow-y: auto; padding: 20px 26px 28px 26px; }
   .content::-webkit-scrollbar { width: 6px; }
-  .content::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 99px; }
-  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  @media (max-width: 720px) { .grid-2 { grid-template-columns: 1fr; } .rail { width: 178px; } }
+  .content::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 99px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+  .settings-stack { display: flex; flex-direction: column; gap: 14px; max-width: 720px; }
+  .theme-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+  .theme-pill { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 11px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.03); color: var(--text-2); font-size: 11.8px; font-weight: 550; cursor: pointer; transition: all 140ms var(--ease); }
+  .theme-pill:hover { background: rgba(255,255,255,0.07); color: #fff; }
+  .theme-pill.active { background: var(--accent-soft); border-color: var(--accent-border); color: #fff; font-weight: 600; }
+  .theme-dot { width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.28); }
+  .font-preview { margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.07); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .font-preview strong { font-size: 13.5px; font-weight: 650; letter-spacing: -0.02em; }
+  .font-preview span { font-size: 17px; letter-spacing: 2px; }
+  @media (max-width: 720px) { .grid-2 { grid-template-columns: 1fr; } .theme-grid { grid-template-columns: repeat(2, 1fr); } .rail { width: 178px; } }
 
   .section-title { font-size: 10.8px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); margin: 14px 0 8px 2px; }
   .section-title:first-child { margin-top: 2px; }
@@ -1034,7 +1109,10 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
   .mini-btn.del:hover { background: rgba(239,68,68,0.28); color: #fca5a5; }
   .empty { text-align: center; color: var(--text-2); padding: 40px 16px; font-size: 12.8px; line-height: 1.5; }
 
-  .card { background: var(--card); border: 1px solid rgba(255,255,255,0.07); border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; }
+  .card { background: rgba(255,255,255,0.032); border: 1px solid rgba(255,255,255,0.075); border-radius: 15px; padding: 16px 18px; margin-bottom: 0; }
+  .card + .card { margin-top: 12px; }
+  .settings-stack .card + .card { margin-top: 0; }
+  .card-title-sm { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); margin: 2px 0 8px 4px; }
   .wp-preview { width: 100%; height: 108px; border-radius: 10px; margin: 10px 0; background-size: cover; background-position: center; border: 1px solid rgba(255,255,255,0.08); position: relative; overflow: hidden; }
   .wp-preview-dim { position: absolute; inset: 0; background: #000; pointer-events: none; }
   .wp-btns { display: flex; gap: 8px; }
@@ -1080,7 +1158,7 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
   .chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; font-size: 11.2px; background: #232836; }
   .chip button { border: 0; background: transparent; color: var(--text-2); cursor: pointer; font-size: 13px; }
   .log-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border-radius: 8px; margin-bottom: 4px; background: #161a24; font-size: 11.4px; }
-  .log-domain { color: #fca5a5; font-family: ui-monospace, Consolas, monospace; font-size: 10.8px; }
+  .log-domain { color: #fca5a5; font-family: "SF Mono", ui-monospace, Consolas, monospace; font-size: 10.8px; }
   .log-time { color: var(--text-2); font-size: 10.4px; }
 
   .dl-bar { width: 100%; height: 6px; border-radius: 999px; background: #0c0e13; overflow: hidden; margin: 6px 0 4px; }
@@ -1100,10 +1178,10 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
   .engine-btn.active { background: var(--accent-soft); border-color: var(--accent-border); color: #fff; }
   .color-pick { width: 24px; height: 24px; border: 0; padding: 0; background: transparent; cursor: pointer; border-radius: 50%; overflow: hidden; }
   .accent-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: middle; }
-  .path-box { margin-top: 7px; padding: 8px 10px; border-radius: 9px; background: #0c0e13; font-family: ui-monospace, Consolas, monospace; font-size: 10.6px; color: var(--text-2); word-break: break-all; }
+  .path-box { margin-top: 7px; padding: 8px 10px; border-radius: 9px; background: #0c0e13; font-family: "SF Mono", ui-monospace, Consolas, monospace; font-size: 10.6px; color: var(--text-2); word-break: break-all; }
   .kbd-row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 12px; border-bottom: 1px solid rgba(255,255,255,0.06); }
   .kbd-row:last-child { border-bottom: 0; }
-  kbd { font-family: ui-monospace, Consolas, monospace; font-size: 10.6px; padding: 2px 7px; border-radius: 5px; background: #232836; color: #fff; }
+  kbd { font-family: "SF Mono", ui-monospace, Consolas, monospace; font-size: 10.6px; padding: 2px 7px; border-radius: 5px; background: #232836; color: #fff; }
   .sc-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: #141821; border: 1px solid rgba(255,255,255,0.05); margin-bottom: 5px; }
   .sc-dot { width: 28px; height: 28px; border-radius: 7px; background: #222736; display: grid; place-items: center; font-size: 11.5px; font-weight: 700; flex-shrink: 0; }
 </style>
@@ -1114,21 +1192,21 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     <aside class="rail">
       <div class="rail-brand" id="drag-brand" title="Drag to move Settings">
         <div class="brand-mark">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-            <polygon points="12,3 6,11 18,11" fill="#86efac"/>
-            <polygon points="12,7 4.5,16 19.5,16" fill="#34d399"/>
-            <polygon points="12,11 3.5,20 20.5,20" fill="#10b981"/>
-          </svg>
+          <img src="/app-icon.png" alt="Sequoia" style="width:100%;height:100%;object-fit:cover;display:block;" />
         </div>
-        <div><h1>Sequoia</h1><span>Settings &amp; Features</span></div>
+        <div><h1>Sequoia</h1><span>Settings</span></div>
       </div>
 
       <button class="nav-btn" data-panel="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>General</span></button>
+      <button class="nav-btn" data-panel="appearance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg><span>Appearance</span></button>
       <button class="nav-btn" data-panel="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg><span>Home Page</span></button>
-      <button class="nav-btn" data-panel="adblock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>uBlock Shield</span><span class="nav-badge" id="nav-shield">0</span></button>
-      <button class="nav-btn" data-panel="extensions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span>Extensions &amp; YT</span></button>
+      <div style="height:1px;background:rgba(255,255,255,0.06);margin:6px 10px;"></div>
+      <button class="nav-btn" data-panel="adblock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>Shield</span><span class="nav-badge" id="nav-shield">0</span></button>
+      <button class="nav-btn" data-panel="extensions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span>Extensions</span></button>
+      <div style="height:1px;background:rgba(255,255,255,0.06);margin:6px 10px;"></div>
       <button class="nav-btn" data-panel="bookmarks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Bookmarks</span></button>
       <button class="nav-btn" data-panel="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg><span>History</span></button>
+      <button class="nav-btn" data-panel="updates" style="margin-top:auto;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Updates</span><span class="nav-badge" id="nav-update" style="display:none;background:rgba(59,130,246,0.22);color:#60a5fa;">1</span></button>
     </aside>
 
     <section class="main">
@@ -1145,7 +1223,8 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
   const contentEl = document.getElementById('content');
   const titleEl = document.getElementById('page-title');
   const navShield = document.getElementById('nav-shield');
-  const TITLES = { settings: 'General Settings', home: 'Home Page', adblock: 'uBlock Shield', extensions: 'Extensions & YouTube Downloader', bookmarks: 'Bookmarks', history: 'History' };
+  const navUpdate = document.getElementById('nav-update');
+  const TITLES = { settings: 'General', appearance: 'Appearance', home: 'Home Page', adblock: 'Sequoia Shield', extensions: 'Extensions', bookmarks: 'Bookmarks', history: 'History', updates: 'Updates' };
   let state = null, searchQuery = '', newScColor = '#60a5fa';
 
   document.getElementById('close-btn').addEventListener('click', () => send({ type: 'close_panel' }));
@@ -1219,7 +1298,7 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
   function renderAdblock() {
     const ab = state.adblock; const activeHost = hostOf(state.active_url);
     contentEl.innerHTML = `
-      <div class="card shield-hero"><div class="shield-left"><div class="shield-orb ${ab.enabled ? '' : 'off'}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div><div><h3>uBlock Shield (Built-in)</h3><p>${ab.enabled ? ab.builtin_count + '+ filters + Cosmetic + YT Ad Skip · DRM-safe' : 'Protection paused'}</p></div></div><button class="switch ${ab.enabled ? 'on' : ''}" id="ab-toggle"></button></div>
+      <div class="card shield-hero"><div class="shield-left"><div class="shield-orb ${ab.enabled ? '' : 'off'}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div><div><h3>Sequoia Shield</h3><p>${ab.enabled ? ab.builtin_count + '+ filters · Anti-Redirect &amp; Ad Blocker · DRM-safe' : 'Protection paused'}</p></div></div><button class="switch ${ab.enabled ? 'on' : ''}" id="ab-toggle"></button></div>
       <div class="stats-grid"><div class="card" style="margin:0;"><div class="stat-val" style="color:${ab.enabled ? '#4ade80' : 'var(--text-2)'}">${ab.active_tab_blocked}</div><div class="stat-lbl">Blocked this tab</div></div><div class="card" style="margin:0;"><div class="stat-val">${ab.total_blocked}</div><div class="stat-lbl">Blocked this session</div></div></div>
       ${activeHost && activeHost !== 'rustbrowser.localhost' ? `<button class="btn btn-full ${ab.current_host_allowlisted ? 'btn-primary' : ''}" id="allow-host-btn">${ab.current_host_allowlisted ? '✓ Whitelisted: ' + esc(activeHost) : 'Allow ads on ' + esc(activeHost)}</button>` : ''}
       <div class="grid-2">
@@ -1248,7 +1327,7 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     const isYt = (state.active_url || '').toLowerCase().includes('youtube.com/watch') || (state.active_url || '').toLowerCase().includes('youtu.be/') || (state.active_url || '').toLowerCase().includes('youtube.com/shorts/') || (state.active_url || '').toLowerCase().includes('music.youtube.com/watch');
     contentEl.innerHTML = `
       <div class="card">
-        <div class="shield-hero" style="margin-bottom:10px;"><div class="shield-left"><div class="shield-orb red"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg></div><div><h3>YouTube Highest Quality Downloader</h3><p>${dl.yt_dlp_ready ? (dl.ffmpeg_ready ? 'Max Resolution (4K/8K/HDR) &amp; Best MP3 ready' : 'Install ffmpeg for 4K/8K &amp; MP3') : 'Needs yt-dlp &amp; ffmpeg'}</p></div></div>
+        <div class="shield-hero" style="margin-bottom:10px;"><div class="shield-left"><div class="shield-orb red"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg></div><div><h3>Universal Downloader</h3><p>${dl.yt_dlp_ready ? (dl.ffmpeg_ready ? '1,000+ sites, carousels, images &amp; direct links (max quality)' : 'Install ffmpeg for max quality video &amp; MP3 audio') : 'Needs yt-dlp &amp; ffmpeg'}</p></div></div>
           <div style="display:flex;gap:7px;">
             <button class="btn" id="dl-pick-btn">Change Folder</button>
             <button class="btn" id="dl-open-btn">Open Downloads</button>
@@ -1258,7 +1337,7 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
         ${!dl.yt_dlp_ready || !dl.ffmpeg_ready ? `<button class="btn btn-primary btn-full" id="dl-install-btn" ${dl.installing_tools ? 'disabled' : ''}>${dl.installing_tools ? 'Installing...' : 'Install yt-dlp &amp; ffmpeg (1-Click)'}</button>` : ''}
         ${dl.install_status ? `<div class="dl-status" style="margin-bottom:8px;">${esc(dl.install_status)}</div>` : ''}
         <div class="add-row">
-          <input id="yt-url-input" placeholder="Paste YouTube video / audio URL..." value="${isYt ? esc(state.active_url) : ''}" />
+          <input id="yt-url-input" placeholder="Paste any video, audio, or direct media URL..." value="${isYt ? esc(state.active_url) : ''}" />
           <button class="btn btn-primary" id="dl-video-btn">Download Video</button>
           <button class="btn btn-green" id="dl-audio-btn">Download Audio</button>
         </div>
@@ -1267,7 +1346,7 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
       <div class="grid-2">
         <div>
           <div class="section-title" style="margin-top:4px;">Built-in Extensions</div>
-          <div class="card"><div class="setting-row"><div class="shield-left"><div class="shield-orb ${state.adblock.enabled ? '' : 'off'}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div><div><div class="setting-label">uBlock Shield</div><div class="setting-desc">Ads, trackers, cosmetics &amp; YT ad skip.</div></div></div><button class="switch ${state.adblock.enabled ? 'on' : ''}" id="ext-ublock"></button></div></div>
+          <div class="card"><div class="setting-row"><div class="shield-left"><div class="shield-orb ${state.adblock.enabled ? '' : 'off'}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div><div><div class="setting-label">Sequoia Shield</div><div class="setting-desc">Ads, trackers, fishy redirects &amp; popunder blocker.</div></div></div><button class="switch ${state.adblock.enabled ? 'on' : ''}" id="ext-ublock"></button></div></div>
           <div class="card">
             <div class="setting-row"><div class="shield-left"><div class="shield-orb blue"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></div><div><div class="setting-label">Sequoia Dark</div><div class="setting-desc">Smart dark mode without distorting photos or colors.</div></div></div><button class="switch accent ${state.dark_mode_sites ? 'on' : ''}" id="ext-dark"></button></div>
             <div class="slider-row">
@@ -1298,12 +1377,16 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
           </div>
         </div>
         <div>
-          <div class="section-title" style="margin-top:4px;">Chrome / Edge Unpacked</div>
+          <div class="section-title" style="margin-top:4px;">Password Managers &amp; Extensions</div>
           <div class="card">
-            <div class="setting-desc">Drop unpacked extensions (e.g. official uBlock Origin) into this folder and restart Sequoia.</div>
+            <div class="setting-desc">1-click install Proton Pass, Bitwarden, or any Chrome / Edge extension.</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:9px;margin-bottom:9px;">
+              <button class="btn btn-blue" id="ext-pp-btn" style="font-size:11.6px;">${(state.loaded_extensions || []).some(n => n.toLowerCase().includes('proton pass')) ? 'Open Proton Pass' : '+ Proton Pass'}</button>
+              <button class="btn btn-blue" id="ext-bw-btn" style="font-size:11.6px;">${(state.loaded_extensions || []).some(n => n.toLowerCase().includes('bitwarden')) ? 'Open Bitwarden' : '+ Bitwarden'}</button>
+            </div>
             <div class="path-box">${esc(state.extensions_dir || '')}</div>
             <button class="btn btn-full" id="ext-open-dir" style="margin-top:9px;margin-bottom:7px;">Open Extensions Folder</button>
-            <button class="btn btn-emerald btn-full" id="ext-open-page" style="margin-bottom:0;">Open Full Extensions Page</button>
+            <button class="btn btn-emerald btn-full" id="ext-open-page" style="margin-bottom:0;">Open Sequoia Store (Themes &amp; Extensions)</button>
             ${(state.loaded_extensions || []).length ? `<div class="chip-list" style="margin-top:8px;">${state.loaded_extensions.map(n => `<span class="chip">✓ ${esc(n)}</span>`).join('')}</div>` : ''}
           </div>
         </div>
@@ -1337,9 +1420,21 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     if (dks) dks.addEventListener('click', () => send({ type: 'toggle_dark_mode_host', domain: hostOf(state.active_url) }));
     document.getElementById('ext-open-dir').addEventListener('click', () => send({ type: 'open_extensions_dir' }));
     document.getElementById('ext-open-page').addEventListener('click', () => send({ type: 'open_extensions_page' }));
+    const ppBtn = document.getElementById('ext-pp-btn');
+    if (ppBtn) ppBtn.addEventListener('click', () => {
+      const installed = (state.loaded_extensions || []).some(n => n.toLowerCase().includes('proton pass'));
+      if (installed) send({ type: 'open_extension_popup', folder: 'proton-pass' });
+      else send({ type: 'install_cws_extension', id: 'ghmbeldphafepmbegfdlkpapadhbakde', slug: 'proton-pass' });
+    });
+    const bwBtn = document.getElementById('ext-bw-btn');
+    if (bwBtn) bwBtn.addEventListener('click', () => {
+      const installed = (state.loaded_extensions || []).some(n => n.toLowerCase().includes('bitwarden'));
+      if (installed) send({ type: 'open_extension_popup', folder: 'bitwarden' });
+      else send({ type: 'install_cws_extension', id: 'nngceckbapebfimnlniiiahkandclblb', slug: 'bitwarden' });
+    });
     const itemsEl = document.getElementById('dl-items');
     if (dl.items && dl.items.length) {
-      itemsEl.innerHTML = dl.items.slice(0, 5).map(it => `<div style="margin-top:8px;"><div style="display:flex;justify-content:space-between;font-size:11.2px;"><span style="font-weight:600;">${it.mode === 'audio' ? '♪ Song' : '▶ Video'}</span><span style="color:${it.failed ? '#f87171' : (it.done ? '#4ade80' : '#60a5fa')};">${it.done ? (it.failed ? 'Failed' : 'Done') : Math.round(it.progress) + '%'}</span></div><div class="dl-bar"><div class="dl-bar-fill" style="width:${it.progress}%;"></div></div><div class="dl-status">${esc(it.status)}</div></div>`).join('');
+      itemsEl.innerHTML = dl.items.slice(0, 5).map(it => `<div style="margin-top:8px;"><div style="display:flex;justify-content:space-between;font-size:11.2px;"><span style="font-weight:600;">${it.mode === 'audio' ? '♪ Song' : (it.mode === 'direct' ? '▣ Image / File' : '▶ Video')}</span><span style="color:${it.failed ? '#f87171' : (it.done ? '#4ade80' : '#60a5fa')};">${it.done ? (it.failed ? 'Failed' : 'Done') : Math.round(it.progress) + '%'}</span></div><div class="dl-bar"><div class="dl-bar-fill" style="width:${it.progress}%;"></div></div><div class="dl-status">${esc(it.status)}</div></div>`).join('');
     }
   }
 
@@ -1463,8 +1558,7 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     }
   }
 
-  function renderSettings() {
-    const engines = [['duckduckgo', 'DuckDuckGo'], ['google', 'Google'], ['brave', 'Brave Search'], ['bing', 'Bing']];
+  function renderAppearance() {
     const accentSwatches = ['#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#f59e0b', '#06b6d4', '#ef4444'];
     const themeSwatches = [
       ['', '#0c0e13', 'Obsidian'],
@@ -1476,27 +1570,31 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
       ['#06b6d4', '#06b6d4', 'Ocean'],
     ];
     const tColor = state.theme_color || '';
-    const side = state.sidebar_side === 'right' ? 'right' : 'left';
     const aMode = state.accent_mode || 'wallpaper';
     const aColor = state.accent_color || '#3b82f6';
     const wpAccent = state.wallpaper_accent_color || '#3b82f6';
     contentEl.innerHTML = `
-      <div class="grid-2">
+      <div class="settings-stack">
         <div>
+          <div class="card-title-sm">Theme &amp; Accent</div>
           <div class="card">
             <div style="display:flex;justify-content:space-between;align-items:center;">
-              <div class="setting-label">Theme Color</div>
-              ${tColor ? `<button class="btn" id="theme-reset-btn" style="height:24px;padding:0 9px;font-size:10.8px;">Reset</button>` : ''}
+              <div>
+                <div class="setting-label">Theme Color</div>
+                <div class="setting-desc">Tints Sequoia surfaces, controls, and the default wallpaper live.</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                ${tColor ? `<button class="btn" id="theme-reset-btn" style="height:26px;padding:0 10px;font-size:11px;">Reset</button>` : ''}
+                <input type="color" class="color-pick" id="theme-custom-pick" value="${esc(tColor || '#2563eb')}" title="Pick any theme color" />
+              </div>
             </div>
-            <div class="setting-desc">Changes the whole browser background &amp; accent color live.</div>
-            <div class="swatches" style="margin-top:10px;align-items:center;flex-wrap:wrap;">
-              ${themeSwatches.map(([val, bg, name]) => `<button class="swatch ${(tColor || '').toLowerCase() === val.toLowerCase() ? 'active' : ''}" data-theme="${val}" title="${name}" style="background:${bg};border:1px solid rgba(255,255,255,0.22);"></button>`).join('')}
-              <input type="color" class="color-pick" id="theme-custom-pick" value="${esc(tColor || '#2563eb')}" title="Pick any theme color" />
+            <div class="theme-grid">
+              ${themeSwatches.map(([val, bg, name]) => `<button class="theme-pill ${(tColor || '').toLowerCase() === val.toLowerCase() ? 'active' : ''}" data-theme="${val}"><span class="theme-dot" style="background:${bg};"></span>${name}</button>`).join('')}
             </div>
           </div>
-          <div class="card">
-            <div class="setting-label">Accent Color</div>
-            <div class="setting-desc">Applies inside Settings &amp; Store when Theme Color is default.</div>
+          <div class="card" style="margin-top:12px;">
+            <div class="setting-label">Accent Color Source</div>
+            <div class="setting-desc">Used for highlights when Theme Color is set to Obsidian.</div>
             <div class="side-seg tri">
               <button class="side-btn ${aMode === 'wallpaper' ? 'active' : ''}" data-amode="wallpaper"><span class="accent-dot" style="background:${esc(wpAccent)}"></span>Wallpaper</button>
               <button class="side-btn ${aMode === 'custom' ? 'active' : ''}" data-amode="custom">Custom</button>
@@ -1504,57 +1602,120 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
             </div>
             ${aMode === 'custom' ? `<div class="swatches" style="margin-top:11px;align-items:center;">${accentSwatches.map(c => `<button class="swatch ${aColor.toLowerCase() === c ? 'active' : ''}" data-acolor="${c}" style="background:${c}"></button>`).join('')}<input type="color" class="color-pick" id="accent-custom-pick" value="${esc(aColor)}" title="Custom color" /></div>` : ''}
           </div>
+        </div>
+
+        <div>
+          <div class="card-title-sm">Interface &amp; Dark Mode</div>
           <div class="card">
-            <div class="setting-label">Sidebar Position</div>
-            <div class="setting-desc">Dock tabs sidebar on the left or right edge.</div>
-            <div class="side-seg">
-              <button class="side-btn ${side === 'left' ? 'active' : ''}" data-side="left">Left</button>
-              <button class="side-btn ${side === 'right' ? 'active' : ''}" data-side="right">Right</button>
-            </div>
-          </div>
-          <div class="card">
-            <div class="setting-label">Search Engine</div>
-            <div class="engine-grid">${engines.map(([id, l]) => `<button class="engine-btn ${state.search_engine === id ? 'active' : ''}" data-engine="${id}">${l}</button>`).join('')}</div>
-          </div>
-          <div class="card">
-            <div class="setting-row"><div><div class="setting-label">Always Show Search &amp; Controls</div><div class="setting-desc">Keep the search bar and window buttons visible permanently.</div></div><button class="switch accent ${state.pin_chrome ? 'on' : ''}" id="pin-chrome-toggle"></button></div>
-            <div class="setting-row"><div><div class="setting-label">Reduced Motion</div><div class="setting-desc">Turns off slide &amp; reveal animations.</div></div><button class="switch accent ${state.reduced_motion ? 'on' : ''}" id="motion-toggle"></button></div>
-            <div class="setting-row"><div><div class="setting-label">DRM Streaming Ready</div><div class="setting-desc">PlayReady / Widevine for Netflix &amp; Udemy.</div></div><span class="chip" style="color:#4ade80;">Active</span></div>
+            <div class="setting-row"><div><div class="setting-label">Website Dark Mode</div><div class="setting-desc">Color-safe dark mode across every site (including maps).</div></div><button class="switch accent ${state.dark_mode_sites ? 'on' : ''}" id="app-dark-toggle"></button></div>
+            ${state.dark_mode_sites ? `
+              <div class="grid-2" style="margin-top:12px;">
+                <div class="slider-row" style="margin:0;"><div class="slider-top"><span>Brightness</span><strong id="app-dk-b-val">${state.dark_mode_brightness ?? 96}%</strong></div><input type="range" id="dk-b-slider" min="65" max="115" value="${state.dark_mode_brightness ?? 96}" /></div>
+                <div class="slider-row" style="margin:0;"><div class="slider-top"><span>Contrast</span><strong id="app-dk-c-val">${state.dark_mode_contrast ?? 102}%</strong></div><input type="range" id="dk-c-slider" min="80" max="125" value="${state.dark_mode_contrast ?? 102}" /></div>
+              </div>` : ''}
+            <div class="setting-row"><div><div class="setting-label">Reduced Motion</div><div class="setting-desc">Turns off slide, spring &amp; reveal animations.</div></div><button class="switch accent ${state.reduced_motion ? 'on' : ''}" id="motion-toggle"></button></div>
           </div>
         </div>
+      </div>`;
+    contentEl.querySelectorAll('[data-theme]').forEach(b => b.addEventListener('click', () => send({ type: 'set_theme_color', color: b.dataset.theme })));
+    const tp = document.getElementById('theme-custom-pick'); if (tp) tp.addEventListener('input', (e) => send({ type: 'set_theme_color', color: e.target.value }));
+    const tr = document.getElementById('theme-reset-btn'); if (tr) tr.addEventListener('click', () => send({ type: 'set_theme_color', color: '' }));
+    contentEl.querySelectorAll('[data-amode]').forEach(b => b.addEventListener('click', () => send({ type: 'set_accent_mode', mode: b.dataset.amode })));
+    contentEl.querySelectorAll('[data-acolor]').forEach(b => b.addEventListener('click', () => send({ type: 'set_accent_color', color: b.dataset.acolor })));
+    const cp = document.getElementById('accent-custom-pick'); if (cp) cp.addEventListener('input', (e) => send({ type: 'set_accent_color', color: e.target.value }));
+    document.getElementById('app-dark-toggle').addEventListener('click', () => send({ type: 'set_dark_mode_sites', enabled: !state.dark_mode_sites }));
+    const dkb = document.getElementById('dk-b-slider');
+    const dkc = document.getElementById('dk-c-slider');
+    if (dkb && dkc) {
+      dkb.addEventListener('input', () => { document.getElementById('app-dk-b-val').textContent = dkb.value + '%'; send({ type: 'set_dark_mode_tuning', brightness: Number(dkb.value), contrast: Number(dkc.value) }); });
+      dkc.addEventListener('input', () => { document.getElementById('app-dk-c-val').textContent = dkc.value + '%'; send({ type: 'set_dark_mode_tuning', brightness: Number(dkb.value), contrast: Number(dkc.value) }); });
+    }
+    document.getElementById('motion-toggle').addEventListener('click', () => send({ type: 'set_reduced_motion', enabled: !state.reduced_motion }));
+  }
+
+  function renderSettings() {
+    const engines = [['duckduckgo', 'DuckDuckGo'], ['google', 'Google'], ['brave', 'Brave Search'], ['bing', 'Bing']];
+    const side = state.sidebar_side === 'right' ? 'right' : 'left';
+    contentEl.innerHTML = `
+      <div class="settings-stack">
         <div>
+          <div class="card-title-sm">Browser &amp; Layout</div>
           <div class="card">
-            <div class="setting-label" style="margin-bottom:6px;">Keyboard Shortcuts</div>
-            <div class="kbd-row"><span>Show / hide sidebar</span><kbd>Ctrl + \\</kbd></div>
-            <div class="kbd-row"><span>Show search bar</span><kbd>Ctrl + L</kbd></div>
-            <div class="kbd-row"><span>New / Close tab</span><kbd>Ctrl + T / W</kbd></div>
-            <div class="kbd-row"><span>Bookmark page</span><kbd>Ctrl + D</kbd></div>
-            <div class="kbd-row"><span>Bookmarks / History</span><kbd>Ctrl + B / H</kbd></div>
-            <div class="kbd-row"><span>uBlock Shield</span><kbd>Ctrl + Shift + A</kbd></div>
-          </div>
-          <div class="card">
-            <div class="setting-label">Import from Another Browser</div>
-            <div class="setting-desc">Transfer Bookmarks &amp; History from Chrome, Brave, Edge, Arc, Vivaldi, Opera, Firefox, or Zen Browser.</div>
-            <div id="import-browsers" style="display:flex;flex-direction:column;gap:7px;margin-top:10px;">
-              ${(state.detected_browsers || []).length
-                ? (state.detected_browsers || []).map(b => `
-                  <div class="item-row" style="padding:8px 10px;margin:0;">
-                    <div class="item-main">
-                      <div class="item-title">${esc(b.name)}</div>
-                      <div class="item-sub">${[b.has_bookmarks ? 'Bookmarks' : '', b.has_history ? 'History' : ''].filter(Boolean).join(' · ')}</div>
-                    </div>
-                    <button class="btn btn-emerald" data-imp-id="${esc(b.id)}" style="height:28px;padding:0 12px;font-size:11.4px;">Import</button>
-                  </div>`).join('')
-                : `<div class="setting-desc" style="margin:2px 0;">No browser profiles detected automatically.</div>`}
+            <div class="setting-row">
+              <div>
+                <div class="setting-label">Sidebar Position</div>
+                <div class="setting-desc">Dock tabs sidebar on the left or right edge.</div>
+              </div>
+              <div class="side-seg" style="margin:0;width:168px;">
+                <button class="side-btn ${side === 'left' ? 'active' : ''}" data-side="left" style="padding:6px 8px;">Left</button>
+                <button class="side-btn ${side === 'right' ? 'active' : ''}" data-side="right" style="padding:6px 8px;">Right</button>
+              </div>
             </div>
-            <button class="btn btn-full" id="import-html-btn" style="margin-top:9px;margin-bottom:0;">Import Bookmarks HTML File...</button>
-            ${state.import_status ? `<div class="dl-status" style="margin-top:8px;color:#4ade80;">${esc(state.import_status)}</div>` : ''}
+            <div class="setting-row"><div><div class="setting-label">Always Show Search &amp; Controls</div><div class="setting-desc">Keep the address pill and window buttons visible permanently.</div></div><button class="switch accent ${state.pin_chrome ? 'on' : ''}" id="pin-chrome-toggle"></button></div>
+            <div class="setting-row"><div><div class="setting-label">DRM Streaming Ready</div><div class="setting-desc">PlayReady &amp; Widevine hardware support for Netflix &amp; Udemy.</div></div><span class="chip" style="color:#4ade80;">Active</span></div>
           </div>
+        </div>
+
+        <div>
+          <div class="card-title-sm">Search &amp; Startup</div>
           <div class="card">
-            <div class="setting-label">Local Storage</div>
-            <div class="setting-desc">All Sequoia bookmarks, history &amp; preferences stay on your PC.</div>
-            <div class="path-box">${esc(state.storage_path)}</div>
-            <button class="btn btn-full" id="replay-welcome-btn" style="margin-top:10px;margin-bottom:0;">Replay Welcome Setup</button>
+            <div class="setting-label">Default Search Engine</div>
+            <div class="engine-grid" style="grid-template-columns:repeat(4,1fr);">${engines.map(([id, l]) => `<button class="engine-btn ${state.search_engine === id ? 'active' : ''}" data-engine="${id}">${l}</button>`).join('')}</div>
+            <div style="height:1px;background:rgba(255,255,255,0.06);margin:14px 0;"></div>
+            <div class="setting-label">On Startup</div>
+            <div class="setting-desc">Choose what opens whenever you launch Sequoia.</div>
+            <div class="side-seg tri" style="margin-top:9px;">
+              <button class="side-btn ${(state.startup_mode || 'start_new') === 'start_new' ? 'active' : ''}" data-smode="start_new">Start New</button>
+              <button class="side-btn ${state.startup_mode === 'continue' ? 'active' : ''}" data-smode="continue">Pick Up</button>
+              <button class="side-btn ${state.startup_mode === 'selected' ? 'active' : ''}" data-smode="selected">Selected</button>
+            </div>
+            ${state.startup_mode === 'selected' ? `
+              <div class="add-row" style="margin-top:10px;">
+                <input id="startup-url-input" placeholder="https://github.com or youtube.com" />
+                <button class="btn btn-emerald" id="add-startup-btn">Add</button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:5px;margin-top:8px;">
+                ${(state.startup_urls || []).length
+                  ? (state.startup_urls || []).map(u => `<div class="item-row" style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:9px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);"><span class="item-sub" style="color:var(--text);margin:0;">${esc(u)}</span><button class="mini-btn del" data-rm-startup="${esc(u)}" title="Remove">✕</button></div>`).join('')
+                  : `<div class="setting-desc">No startup sites added yet.</div>`}
+              </div>` : ''}
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div>
+            <div class="card-title-sm">Import Browser Data</div>
+            <div class="card">
+              <div class="setting-desc">Transfer Bookmarks &amp; History from Brave, Zen, Firefox, Chrome, Edge, Arc, Vivaldi, or Opera.</div>
+              <div id="import-browsers" style="display:flex;flex-direction:column;gap:6px;margin-top:10px;">
+                ${(state.detected_browsers || []).length
+                  ? (state.detected_browsers || []).map(b => `
+                    <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);">
+                      <div class="item-main">
+                        <div class="item-title">${esc(b.name)}</div>
+                        <div class="item-sub">${[b.has_bookmarks ? 'Bookmarks' : '', b.has_history ? 'History' : ''].filter(Boolean).join(' · ')}</div>
+                      </div>
+                      <button class="btn btn-emerald" data-imp-id="${esc(b.id)}" style="height:27px;padding:0 12px;font-size:11.2px;">Import</button>
+                    </div>`).join('')
+                  : `<div class="setting-desc" style="margin:2px 0;">No browser profiles detected automatically.</div>`}
+              </div>
+              <button class="btn btn-full" id="import-html-btn" style="margin-top:10px;margin-bottom:0;">Import Bookmarks HTML...</button>
+              ${state.import_status ? `<div class="dl-status" style="margin-top:8px;color:#4ade80;">${esc(state.import_status)}</div>` : ''}
+            </div>
+          </div>
+
+          <div>
+            <div class="card-title-sm">Shortcuts &amp; Storage</div>
+            <div class="card">
+              <div class="kbd-row"><span>Show / hide sidebar</span><kbd>Ctrl + \\</kbd></div>
+              <div class="kbd-row"><span>Show search bar</span><kbd>Ctrl + L</kbd></div>
+              <div class="kbd-row"><span>New / Close tab</span><kbd>Ctrl + T / W</kbd></div>
+              <div class="kbd-row"><span>Bookmark page</span><kbd>Ctrl + D</kbd></div>
+              <div class="kbd-row"><span>Bookmarks / History</span><kbd>Ctrl + B / H</kbd></div>
+              <div class="kbd-row"><span>Sequoia Shield</span><kbd>Ctrl + Shift + A</kbd></div>
+              <div class="path-box" style="margin-top:12px;">${esc(state.storage_path)}</div>
+              <button class="btn btn-full" id="replay-welcome-btn" style="margin-top:10px;margin-bottom:0;">Replay Welcome Setup</button>
+            </div>
           </div>
         </div>
       </div>`;
@@ -1563,16 +1724,18 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
       send({ type: 'import_browser_data', browser_id: b.dataset.impId, bookmarks: true, history: true });
     }));
     const ih = document.getElementById('import-html-btn'); if (ih) ih.addEventListener('click', () => send({ type: 'import_bookmarks_html' }));
-    contentEl.querySelectorAll('[data-theme]').forEach(b => b.addEventListener('click', () => send({ type: 'set_theme_color', color: b.dataset.theme })));
-    const tp = document.getElementById('theme-custom-pick'); if (tp) tp.addEventListener('input', (e) => send({ type: 'set_theme_color', color: e.target.value }));
-    const tr = document.getElementById('theme-reset-btn'); if (tr) tr.addEventListener('click', () => send({ type: 'set_theme_color', color: '' }));
     const rw = document.getElementById('replay-welcome-btn'); if (rw) rw.addEventListener('click', () => send({ type: 'open_welcome_page' }));
-    contentEl.querySelectorAll('[data-amode]').forEach(b => b.addEventListener('click', () => send({ type: 'set_accent_mode', mode: b.dataset.amode })));
-    contentEl.querySelectorAll('[data-acolor]').forEach(b => b.addEventListener('click', () => send({ type: 'set_accent_color', color: b.dataset.acolor })));
-    const cp = document.getElementById('accent-custom-pick'); if (cp) cp.addEventListener('input', (e) => send({ type: 'set_accent_color', color: e.target.value }));
     contentEl.querySelectorAll('.side-btn[data-side]').forEach(b => b.addEventListener('click', () => send({ type: 'set_sidebar_side', side: b.dataset.side })));
+    contentEl.querySelectorAll('[data-smode]').forEach(b => b.addEventListener('click', () => send({ type: 'set_startup_mode', mode: b.dataset.smode })));
+    const asb = document.getElementById('add-startup-btn');
+    const sui = document.getElementById('startup-url-input');
+    if (asb && sui) {
+      const addSu = () => { if (sui.value.trim()) { send({ type: 'add_startup_url', url: sui.value.trim() }); sui.value = ''; } };
+      asb.addEventListener('click', addSu);
+      sui.addEventListener('keydown', (e) => { if (e.key === 'Enter') addSu(); });
+    }
+    contentEl.querySelectorAll('[data-rm-startup]').forEach(b => b.addEventListener('click', () => send({ type: 'remove_startup_url', url: b.dataset.rmStartup })));
     document.getElementById('pin-chrome-toggle').addEventListener('click', () => send({ type: 'set_pin_chrome', enabled: !state.pin_chrome }));
-    document.getElementById('motion-toggle').addEventListener('click', () => send({ type: 'set_reduced_motion', enabled: !state.reduced_motion }));
     contentEl.querySelectorAll('.engine-btn').forEach(b => b.addEventListener('click', () => send({ type: 'set_search_engine', engine: b.dataset.engine })));
   }
 
@@ -1653,17 +1816,56 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     img.src = `/wallpaper.img?v=${ver}`;
   }
 
+  function renderUpdates() {
+    const u = state.updater || { current_version: '0.3.0', checking: false, update_available: false, latest_version: '0.3.0', release_notes: '', release_url: 'https://github.com/AnuragSharma944/Sequoia/releases', installer_url: '', status: 'Not checked yet.', last_checked: 0, downloading: false, download_status: '' };
+    const checkedTxt = u.last_checked ? ('Last checked: ' + new Date(u.last_checked * 1000).toLocaleTimeString()) : 'Checks GitHub Releases automatically on startup.';
+    contentEl.innerHTML = `
+      <div class="card">
+        <div class="shield-hero" style="margin-bottom:12px;">
+          <div class="shield-left">
+            <div class="shield-orb ${u.update_available ? 'blue' : ''}" style="${u.update_available ? 'background:var(--accent-soft);color:var(--accent);' : ''}">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </div>
+            <div>
+              <h3>Sequoia v${esc(u.current_version)} ${u.update_available ? `<span class="chip" style="color:#60a5fa;margin-left:6px;">v${esc(u.latest_version)} Available</span>` : `<span class="chip" style="color:#4ade80;margin-left:6px;">Up to date</span>`}</h3>
+              <p>${esc(u.status)}</p>
+            </div>
+          </div>
+          <button class="btn ${u.update_available ? '' : 'btn-emerald'}" id="upd-check-btn" ${u.checking ? 'disabled' : ''}>${u.checking ? 'Checking...' : 'Check for Updates'}</button>
+        </div>
+        <div class="setting-desc" style="margin-bottom:${u.update_available ? '12px' : '0'};">${esc(checkedTxt)}</div>
+        ${u.update_available ? `
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+            ${u.installer_url ? `<button class="btn btn-emerald" id="upd-install-btn" ${u.downloading ? 'disabled' : ''}>${u.downloading ? 'Downloading...' : 'Download &amp; Install v' + esc(u.latest_version)}</button>` : ''}
+            <button class="btn" id="upd-open-gh">View Release on GitHub ↗</button>
+          </div>
+          ${u.download_status ? `<div class="dl-status" style="margin-bottom:10px;">${esc(u.download_status)}</div>` : ''}
+          ${u.release_notes ? `<div class="path-box" style="white-space:pre-wrap;font-family:inherit;line-height:1.5;max-height:220px;overflow-y:auto;">${esc(u.release_notes)}</div>` : ''}
+        ` : `<div style="margin-top:12px;"><button class="btn" id="upd-open-gh">View Releases on GitHub ↗</button></div>`}
+      </div>
+      <div class="card">
+        <div class="setting-label">GitHub Repository</div>
+        <div class="setting-desc">Sequoia checks <strong>github.com/AnuragSharma944/Sequoia</strong> for new releases automatically and shows a badge on the menu and Updates tab when one arrives.</div>
+      </div>`;
+    const cb = document.getElementById('upd-check-btn'); if (cb) cb.addEventListener('click', () => send({ type: 'check_updates' }));
+    const ib = document.getElementById('upd-install-btn'); if (ib) ib.addEventListener('click', () => send({ type: 'install_update' }));
+    const gh = document.getElementById('upd-open-gh'); if (gh) gh.addEventListener('click', () => send({ type: 'open_url', url: u.release_url || 'https://github.com/AnuragSharma944/Sequoia/releases', new_tab: true }));
+  }
+
   function renderActiveSection() {
     applyAccentCss(state.accent_mode, state.accent_color, state.wallpaper_accent_color, state.theme_color);
     extractWallpaperAccent(state.wallpaper_version ?? 0);
     titleEl.textContent = TITLES[state.panel] || 'Settings';
     navShield.textContent = state.adblock?.active_tab_blocked > 99 ? '99+' : String(state.adblock?.active_tab_blocked || 0);
+    if (navUpdate) navUpdate.style.display = state.updater?.update_available ? 'inline-flex' : 'none';
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.panel === state.panel));
     if (state.panel === 'bookmarks') renderBookmarks();
     else if (state.panel === 'history') renderHistory();
     else if (state.panel === 'adblock') renderAdblock();
     else if (state.panel === 'extensions') renderExtensions();
     else if (state.panel === 'home') renderHome();
+    else if (state.panel === 'appearance') renderAppearance();
+    else if (state.panel === 'updates') renderUpdates();
     else renderSettings();
   }
 
@@ -1673,7 +1875,7 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     const el = document.activeElement;
     if (prev === state.panel && (
       el?.id === 'panel-search' || el?.id === 'custom-domain-input' || el?.id === 'yt-url-input' ||
-      el?.id === 'hc-greeting' || el?.id === 'sc-title' || el?.id === 'sc-url' ||
+      el?.id === 'hc-greeting' || el?.id === 'sc-title' || el?.id === 'sc-url' || el?.id === 'startup-url-input' ||
       el?.id === 'wp-dim-slider' || el?.id === 'hc-size-slider' || el?.id === 'hc-alpha-slider' ||
       el?.id === 'dk-b-slider' || el?.id === 'dk-c-slider' || el?.id === 'vb-slider'
     )) return;
@@ -1708,9 +1910,10 @@ pub fn render_newtab_html(
 <title>New Tab</title>
 <style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; user-select: none; }}
+  @font-face {{ font-family: "Sequoia Emoji"; src: local("Segoe UI Emoji"); size-adjust: 120%; }}
   html, body {{
     width: 100%; height: 100%; overflow: hidden; background: #0c0e13;
-    font-family: "SF Pro Display", "SF Pro Text", "SF Pro", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    font-family: "SF Pro Display", "SF Pro Text", "SF Pro Rounded", "Sequoia Emoji", "Segoe UI Emoji", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }}
   .wallpaper {{
@@ -1949,9 +2152,10 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
     --ease: cubic-bezier(0.22, 1, 0.36, 1);
   }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  @font-face {{ font-family: "Sequoia Emoji"; src: local("Segoe UI Emoji"); size-adjust: 120%; }}
   html, body {{
     min-height: 100%; background: var(--bg); color: var(--text);
-    font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    font-family: "SF Pro Display", "SF Pro Text", "SF Pro Rounded", "Sequoia Emoji", "Segoe UI Emoji", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }}
   .page {{ max-width: 1020px; margin: 0 auto; padding: 52px 32px 64px 32px; }}
@@ -1961,10 +2165,9 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
   }}
   .brand {{ display: flex; align-items: center; gap: 14px; }}
   .brand-orb {{
-    width: 44px; height: 44px; border-radius: 13px;
-    background: linear-gradient(135deg, #143027, #0b1018);
-    border: 1px solid rgba(110,231,183,0.35);
-    display: grid; place-items: center;
+    width: 46px; height: 46px; border-radius: 13px;
+    overflow: hidden; flex-shrink: 0;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
   }}
   .header h1 {{ font-size: 24px; font-weight: 700; letter-spacing: -0.025em; }}
   .header p {{ font-size: 13px; color: var(--text-2); margin-top: 2px; }}
@@ -2047,7 +2250,7 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
   .dl-input:focus {{ border-color: var(--accent); }}
   .dl-bar {{ width: 100%; height: 6px; border-radius: 99px; background: #0c0e13; overflow: hidden; margin: 5px 0 3px; }}
   .dl-fill {{ height: 100%; background: var(--accent); transition: width 180ms var(--ease); }}
-  .path-box {{ padding: 9px 12px; border-radius: 10px; background: #0c0e13; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--text-2); word-break: break-all; border: 1px solid rgba(255,255,255,0.06); }}
+  .path-box {{ padding: 9px 12px; border-radius: 10px; background: #0c0e13; font-family: "SF Mono", ui-monospace, Consolas, monospace; font-size: 11px; color: var(--text-2); word-break: break-all; border: 1px solid rgba(255,255,255,0.06); }}
   .empty {{ padding: 28px; text-align: center; color: var(--text-2); font-size: 13px; line-height: 1.55; background: var(--card); border: 1px dashed rgba(255,255,255,0.14); border-radius: 16px; }}
 </style>
 </head>
@@ -2056,13 +2259,9 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
   <header class="header">
     <div class="brand">
       <div class="brand-orb">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-          <polygon points="12,3 6,11 18,11" fill="#86efac"/>
-          <polygon points="12,7 4.5,16 19.5,16" fill="#34d399"/>
-          <polygon points="12,11 3.5,20 20.5,20" fill="#10b981"/>
-        </svg>
+        <img src="/app-icon.png" alt="Sequoia" style="width:100%;height:100%;object-fit:cover;display:block;" />
       </div>
-      <div><h1>Sequoia Store &amp; Extensions</h1><p>Browse official Sequoia extensions or load unpacked Chrome / Edge builds.</p></div>
+      <div><h1>Sequoia Store</h1><p>Themes, built-in features, and Chrome / Edge extensions.</p></div>
     </div>
     <div class="actions">
       <input class="search" id="ext-search" placeholder="Search store &amp; installed..." />
@@ -2073,6 +2272,7 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
 
   <div class="tabs-bar">
     <button class="view-tab active" data-view="store">Store</button>
+    <button class="view-tab" data-view="themes">Themes</button>
     <button class="view-tab" data-view="installed">Installed</button>
     <div class="cat-bar" id="cat-bar">
       <button class="cat-pill active" data-cat="All">All</button>
@@ -2085,10 +2285,17 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
   </div>
 
   <div id="store-view">
-    <div class="sec-title" style="margin-top:4px;">Featured Sequoia Extensions</div>
+    <div class="sec-title" style="margin-top:4px;">Featured Themes</div>
+    <div class="grid" id="store-themes-preview" style="margin-bottom:10px;"></div>
+    <div class="sec-title">Featured Sequoia Extensions</div>
     <div class="grid" id="store-grid"></div>
     <div class="sec-title">Curated Web Extensions</div>
     <div class="grid" id="rec-grid"></div>
+  </div>
+
+  <div id="themes-view" style="display:none;">
+    <div class="sec-title" style="margin-top:4px;">Sequoia Themes — Instant Live Color &amp; Wallpaper Tint</div>
+    <div class="grid" id="themes-grid"></div>
   </div>
 
   <div id="installed-view" style="display:none;">
@@ -2104,12 +2311,25 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
   let q = '', view = 'store', activeCat = 'All';
   const esc = (s) => String(s || '').replace(/[&<>"']/g, c => ({{ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }}[c]));
 
+  const STORE_THEMES = [
+    {{ id: '', name: 'Obsidian', desc: 'Classic matte dark with midnight sapphire wallpaper.', grad: 'linear-gradient(135deg, #0c0e13, #1c2e59)' }},
+    {{ id: '#2563eb', name: 'Midnight Sapphire', desc: 'Deep cobalt glass surfaces with bright sapphire accents.', grad: 'linear-gradient(135deg, #071226, #2563eb)' }},
+    {{ id: '#10b981', name: 'Deep Pine', desc: 'Calm forest emerald chrome with tinted green waves.', grad: 'linear-gradient(135deg, #061812, #10b981)' }},
+    {{ id: '#8b5cf6', name: 'Royal Plum', desc: 'Velvet violet obsidian with luminous lavender edges.', grad: 'linear-gradient(135deg, #120924, #8b5cf6)' }},
+    {{ id: '#f43f5e', name: 'Velvet Rose', desc: 'Warm dark wine aesthetic with soft rose highlights.', grad: 'linear-gradient(135deg, #1e0810, #f43f5e)' }},
+    {{ id: '#f59e0b', name: 'Sunset Amber', desc: 'Cozy espresso dark mode with golden amber warmth.', grad: 'linear-gradient(135deg, #1c1204, #f59e0b)' }},
+    {{ id: '#06b6d4', name: 'Pacific Ocean', desc: 'Crisp deep teal surfaces with coastal cyan glow.', grad: 'linear-gradient(135deg, #05161b, #06b6d4)' }},
+    {{ id: '#6366f1', name: 'Nordic Indigo', desc: 'Clean Apple-inspired slate indigo for daily focus.', grad: 'linear-gradient(135deg, #0b0d24, #6366f1)' }},
+    {{ id: '#dc2626', name: 'Crimson Noir', desc: 'Bold carbon dark paired with sharp crimson accents.', grad: 'linear-gradient(135deg, #1c0707, #dc2626)' }},
+    {{ id: '#64748b', name: 'Graphite Slate', desc: 'Understated monochrome steel for zero distractions.', grad: 'linear-gradient(135deg, #0e1116, #64748b)' }},
+  ];
+
   const DEFAULT_CURATED = [
+    {{ name: 'Proton Pass', desc: 'Private, end-to-end encrypted passwords & email aliases (native MV3 extension).', url: 'https://pass.proton.me/', cat: 'Security', cws_id: 'ghmbeldphafepmbegfdlkpapadhbakde', slug: 'proton-pass' }},
+    {{ name: 'Bitwarden', desc: 'Open-source encrypted password manager & autofill (native MV3 extension).', url: 'https://vault.bitwarden.com/', cat: 'Security', cws_id: 'nngceckbapebfimnlniiiahkandclblb', slug: 'bitwarden' }},
     {{ name: 'uBlock Origin', desc: 'Official wide-spectrum ad & tracker blocker.', url: 'https://github.com/gorhill/uBlock/releases', cat: 'Privacy' }},
     {{ name: 'SponsorBlock', desc: 'Skip sponsored segments in YouTube videos automatically.', url: 'https://sponsor.ajay.app/', cat: 'Media' }},
     {{ name: 'Dark Reader', desc: 'Customizable dark theme for every website.', url: 'https://darkreader.org/', cat: 'Appearance' }},
-    {{ name: 'Bitwarden', desc: 'Open-source encrypted password manager vault.', url: 'https://vault.bitwarden.com/', cat: 'Security' }},
-    {{ name: 'Proton Pass', desc: 'Private, end-to-end encrypted passwords & aliases.', url: 'https://pass.proton.me/', cat: 'Security' }},
     {{ name: 'JSON Formatter', desc: 'Readable, collapsible JSON viewer for developers.', url: 'https://github.com/callumlocke/json-formatter', cat: 'Productivity' }},
   ];
 
@@ -2158,23 +2378,52 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
     const dl = st.downloader || {{ yt_dlp_ready: false, ffmpeg_ready: false, installing_tools: false, install_status: '', items: [] }};
 
     document.getElementById('store-view').style.display = view === 'store' ? 'block' : 'none';
+    document.getElementById('themes-view').style.display = view === 'themes' ? 'block' : 'none';
     document.getElementById('installed-view').style.display = view === 'installed' ? 'block' : 'none';
     document.getElementById('cat-bar').style.display = view === 'store' ? 'flex' : 'none';
     document.querySelectorAll('.view-tab').forEach(b => b.classList.toggle('active', b.dataset.view === view));
     document.querySelectorAll('.cat-pill').forEach(b => b.classList.toggle('active', b.dataset.cat === activeCat));
 
+    const curTheme = (st.theme_color || '').toLowerCase();
+    const buildThemeCard = (t) => {{
+      const isAct = curTheme === t.id.toLowerCase();
+      const c = document.createElement('div'); c.className = 'card';
+      c.style.padding = '12px';
+      c.innerHTML = `<div style="height:68px;border-radius:11px;background:${{t.grad}};border:1px solid rgba(255,255,255,0.14);display:flex;align-items:flex-end;padding:9px 11px;"><span style="font-size:12px;font-weight:700;color:#fff;text-shadow:0 2px 8px rgba(0,0,0,0.45);">${{esc(t.name)}}</span></div>
+        <div class="card-desc" style="margin-top:2px;">${{esc(t.desc)}}</div>
+        <div class="card-foot" style="padding-top:8px;"><span class="badge ${{isAct ? 'emerald' : ''}}">${{isAct ? 'Active' : 'Theme'}}</span><button class="btn ${{isAct ? '' : 'btn-emerald'}}" style="height:29px;padding:0 12px;font-size:11.6px;">${{isAct ? 'Applied' : 'Apply'}}</button></div>`;
+      c.querySelector('button').addEventListener('click', () => {{
+        st.theme_color = t.id;
+        send({{ type: 'set_theme_color', color: t.id }});
+        render();
+      }});
+      return c;
+    }};
+
+    const thPreview = document.getElementById('store-themes-preview');
+    thPreview.innerHTML = '';
+    for (const t of STORE_THEMES.slice(0, 3).filter(x => match(x.name + ' ' + x.desc + ' theme', 'Appearance'))) {{
+      thPreview.appendChild(buildThemeCard(t));
+    }}
+    const thGrid = document.getElementById('themes-grid');
+    thGrid.innerHTML = '';
+    for (const t of STORE_THEMES.filter(x => !q || (x.name + ' ' + x.desc).toLowerCase().includes(q))) {{
+      thGrid.appendChild(buildThemeCard(t));
+    }}
+
     const storeGrid = document.getElementById('store-grid');
     storeGrid.innerHTML = '';
     const storeBuiltins = [
-      {{ name: 'uBlock Shield', cat: 'Privacy', desc: `${{ab.builtin_count}}+ ad & tracker rules, cosmetic hiding, YouTube ad skip, and DRM-safe playback.`, tone: 'green', on: !!ab.enabled, toggle: () => send({{ type: 'set_adblock_enabled', enabled: !ab.enabled }}), cfg: 'adblock' }},
-      {{ name: 'Sequoia Dark', cat: 'Appearance', desc: 'Smart color-preserving dark mode that leaves photos, logos, and brand colors pure.', tone: 'blue', on: !!st.dark_mode_sites, toggle: () => send({{ type: 'set_dark_mode_sites', enabled: !st.dark_mode_sites }}), cfg: 'extensions' }},
-      {{ name: 'YouTube 4K Downloader', cat: 'Media', desc: 'Download any YouTube video or song in highest quality directly to Downloads\\\\Sequoia.', tone: 'red', on: !!(dl.yt_dlp_ready && dl.ffmpeg_ready), toggle: () => send({{ type: 'install_dl_tools' }}), cfg: 'extensions' }},
+      {{ name: 'Sequoia Shield', cat: 'Privacy', desc: `${{ab.builtin_count}}+ ad, malware & tracker rules, anti-redirect, popunder blocker & DRM-safe playback.`, tone: 'green', on: !!ab.enabled, toggle: () => send({{ type: 'set_adblock_enabled', enabled: !ab.enabled }}), cfg: 'adblock' }},
+      {{ name: 'Sequoia Dark', cat: 'Appearance', desc: 'Smart color-preserving dark mode that leaves photos, logos, and brand colors pure.', tone: 'blue', on: !!st.dark_mode_sites, toggle: () => send({{ type: 'set_dark_mode_sites', enabled: !st.dark_mode_sites }}), cfg: 'appearance' }},
+      {{ name: 'Volume Booster', cat: 'Media', desc: 'Clean peak-limited boost up to 600% with zero distortion or clipping. DRM-safe.', tone: 'blue', on: !!st.volume_boost_enabled, toggle: () => send({{ type: 'set_volume_booster', enabled: !st.volume_boost_enabled, boost: st.volume_boost_pct ?? 100, limiter: st.volume_boost_limiter !== false }}), cfg: 'extensions' }},
+      {{ name: 'Universal Downloader', cat: 'Media', desc: 'Download videos, audio & high-quality images from 1,000+ sites, carousels, and direct links.', tone: 'red', on: !!(dl.yt_dlp_ready && dl.ffmpeg_ready), toggle: () => send({{ type: 'install_dl_tools' }}), cfg: 'extensions' }},
       {{ name: 'DRM Playback Engine', cat: 'Media', desc: 'Hardware PlayReady & Widevine playback ready for Netflix, Udemy, Prime Video, and Spotify.', tone: 'emerald', on: true, locked: true }},
     ];
     for (const item of storeBuiltins) {{
       if (!match(item.name + ' ' + item.desc, item.cat)) continue;
       const c = document.createElement('div'); c.className = 'card';
-      c.innerHTML = `<div class="card-top"><div class="ext-icon ${{item.tone}}">${{item.name.charAt(0)}}</div><div class="card-meta"><div class="card-title">${{esc(item.name)}} <span class="ver">${{item.cat}}</span></div><div class="card-desc">${{esc(item.desc)}}</div></div></div><div class="card-foot"><span class="badge ${{item.on ? 'emerald' : ''}}">${{item.on ? 'Active' : 'Off'}}</span><div style="display:flex;gap:7px;">${{item.cfg ? '<button class="btn" style="height:30px;padding:0 11px;font-size:11.6px;" data-cfg="1">Options</button>' : ''}}${{item.locked ? '' : `<button class="btn ${{item.on ? '' : 'btn-emerald'}}" style="height:30px;padding:0 12px;font-size:11.6px;" data-act="1">${{item.name === 'YouTube 4K Downloader' ? (item.on ? 'Ready' : 'Setup') : (item.on ? 'Disable' : 'Enable')}}</button>`}}</div></div>`;
+      c.innerHTML = `<div class="card-top"><div class="ext-icon ${{item.tone}}">${{item.name.charAt(0)}}</div><div class="card-meta"><div class="card-title">${{esc(item.name)}} <span class="ver">${{item.cat}}</span></div><div class="card-desc">${{esc(item.desc)}}</div></div></div><div class="card-foot"><span class="badge ${{item.on ? 'emerald' : ''}}">${{item.on ? 'Active' : 'Off'}}</span><div style="display:flex;gap:7px;">${{item.cfg ? '<button class="btn" style="height:30px;padding:0 11px;font-size:11.6px;" data-cfg="1">Options</button>' : ''}}${{item.locked ? '' : `<button class="btn ${{item.on ? '' : 'btn-emerald'}}" style="height:30px;padding:0 12px;font-size:11.6px;" data-act="1">${{item.name === 'Universal Downloader' ? (item.on ? 'Ready' : 'Setup') : (item.on ? 'Disable' : 'Enable')}}</button>`}}</div></div>`;
       const cfgB = c.querySelector('[data-cfg]'); if (cfgB) cfgB.addEventListener('click', () => send({{ type: 'toggle_panel', panel: item.cfg }}));
       const actB = c.querySelector('[data-act]'); if (actB) actB.addEventListener('click', item.toggle);
       storeGrid.appendChild(c);
@@ -2183,9 +2432,9 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
     const builtin = document.getElementById('builtin-grid');
     builtin.innerHTML = '';
 
-    if (match('ublock shield adblock privacy', null)) {{
+    if (match('sequoia shield ublock adblock privacy', null)) {{
       const c = document.createElement('div'); c.className = 'card';
-      c.innerHTML = `<div class="card-top"><div class="ext-icon green"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div><div class="card-meta"><div class="card-title">uBlock Shield <span class="ver">Built-in</span></div><div class="card-desc">${{ab.builtin_count}}+ ad &amp; tracker filters, cosmetic hiding, and YouTube ad skip. DRM-safe for Netflix &amp; Udemy.</div></div></div><div class="card-foot"><span class="badge green">${{ab.total_blocked}} blocked</span><div style="display:flex;gap:8px;align-items:center;"><button class="btn" style="height:30px;padding:0 11px;font-size:11.6px;" id="cfg-ublock">Configure</button><button class="switch ${{ab.enabled ? 'on' : ''}}" id="sw-ublock"></button></div></div>`;
+      c.innerHTML = `<div class="card-top"><div class="ext-icon green"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div><div class="card-meta"><div class="card-title">Sequoia Shield <span class="ver">Built-in</span></div><div class="card-desc">${{ab.builtin_count}}+ ad, malware &amp; tracker filters, anti-redirect, and popunder blocker. DRM-safe for Netflix &amp; Udemy.</div></div></div><div class="card-foot"><span class="badge green">${{ab.total_blocked}} blocked</span><div style="display:flex;gap:8px;align-items:center;"><button class="btn" style="height:30px;padding:0 11px;font-size:11.6px;" id="cfg-ublock">Configure</button><button class="switch ${{ab.enabled ? 'on' : ''}}" id="sw-ublock"></button></div></div>`;
       c.querySelector('#cfg-ublock').addEventListener('click', () => send({{ type: 'toggle_panel', panel: 'adblock' }}));
       c.querySelector('#sw-ublock').addEventListener('click', () => send({{ type: 'set_adblock_enabled', enabled: !ab.enabled }}));
       builtin.appendChild(c);
@@ -2223,13 +2472,13 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
       builtin.appendChild(c);
     }}
 
-    if (match('youtube downloader video song mp3 4k', null)) {{
+    if (match('universal downloader media video audio song mp3 4k image', null)) {{
       const c = document.createElement('div'); c.className = 'card card-wide';
-      c.innerHTML = `<div class="card-top"><div class="ext-icon red"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg></div><div class="card-meta"><div class="card-title">YouTube Highest Quality Downloader <span class="ver">Built-in</span></div><div class="card-desc">${{dl.yt_dlp_ready ? (dl.ffmpeg_ready ? 'Max resolution (4K/8K/HDR) MP4 &amp; highest bitrate MP3 with cover art.' : 'yt-dlp found — install ffmpeg to merge max quality video / MP3 audio.') : 'One-click install yt-dlp & ffmpeg to download any YouTube video or audio in highest quality.'}}</div></div><div style="display:flex;gap:8px;"><button class="btn" id="pick-dl">Change Folder</button><button class="btn" id="open-dl">Open Downloads</button></div></div>
+      c.innerHTML = `<div class="card-top"><div class="ext-icon red"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg></div><div class="card-meta"><div class="card-title">Universal Downloader <span class="ver">Built-in</span></div><div class="card-desc">${{dl.yt_dlp_ready ? (dl.ffmpeg_ready ? 'Supports 1,000+ sites, carousels, high-quality images &amp; direct links. Right-click any media!' : 'yt-dlp found — install ffmpeg to merge max quality video / MP3 audio.') : 'One-click install yt-dlp & ffmpeg to download media from 1,000+ websites in highest quality.'}}</div></div><div style="display:flex;gap:8px;"><button class="btn" id="pick-dl">Change Folder</button><button class="btn" id="open-dl">Open Downloads</button></div></div>
         <div class="path-box" style="margin:6px 0;display:flex;align-items:center;justify-content:space-between;gap:8px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${{esc(dl.output_dir || '')}}">${{esc(dl.output_dir || '')}}</span><button class="btn" id="reset-dl-dir" style="height:24px;padding:0 10px;font-size:11px;flex-shrink:0;">Default</button></div>
         ${{!dl.yt_dlp_ready || !dl.ffmpeg_ready ? `<button class="btn btn-blue" id="inst-dl" ${{dl.installing_tools ? 'disabled' : ''}}>${{dl.installing_tools ? 'Installing yt-dlp & ffmpeg...' : 'Install yt-dlp & ffmpeg (1-Click)'}}</button>` : ''}}
         ${{dl.install_status ? `<div class="ver">${{esc(dl.install_status)}}</div>` : ''}}
-        <div class="dl-row"><input class="dl-input" id="yt-url" placeholder="Paste any YouTube / YouTube Music URL..." /><button class="btn btn-blue" id="go-vid">Download Video</button><button class="btn btn-green" id="go-aud">Download Audio</button></div>
+        <div class="dl-row"><input class="dl-input" id="yt-url" placeholder="Paste any video, audio, or media URL..." /><button class="btn btn-blue" id="go-vid">Download Video</button><button class="btn btn-green" id="go-aud">Download Audio</button></div>
         <div id="dl-list"></div>`;
       c.querySelector('#open-dl').addEventListener('click', () => send({{ type: 'open_downloads_dir' }}));
       c.querySelector('#pick-dl').addEventListener('click', () => send({{ type: 'pick_download_dir' }}));
@@ -2239,33 +2488,55 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
       c.querySelector('#go-vid').addEventListener('click', () => {{ if (inp.value.trim()) send({{ type: 'download_media', url: inp.value.trim(), mode: 'video' }}); }});
       c.querySelector('#go-aud').addEventListener('click', () => {{ if (inp.value.trim()) send({{ type: 'download_media', url: inp.value.trim(), mode: 'audio' }}); }});
       if (dl.items && dl.items.length) {{
-        c.querySelector('#dl-list').innerHTML = dl.items.slice(0, 4).map(it => `<div style="margin-top:8px;"><div style="display:flex;justify-content:space-between;font-size:11.6px;"><span>${{it.mode === 'audio' ? '♪ Song' : '▶ Video'}}</span><span>${{it.done ? (it.failed ? 'Failed' : 'Done') : Math.round(it.progress) + '%'}}</span></div><div class="dl-bar"><div class="dl-fill" style="width:${{it.progress}}%"></div></div><div class="ver">${{esc(it.status)}}</div></div>`).join('');
+        c.querySelector('#dl-list').innerHTML = dl.items.slice(0, 4).map(it => `<div style="margin-top:8px;"><div style="display:flex;justify-content:space-between;font-size:11.6px;"><span>${{it.mode === 'audio' ? '♪ Song' : (it.mode === 'direct' ? '▣ Image / File' : '▶ Video')}}</span><span>${{it.done ? (it.failed ? 'Failed' : 'Done') : Math.round(it.progress) + '%'}}</span></div><div class="dl-bar"><div class="dl-fill" style="width:${{it.progress}}%"></div></div><div class="ver">${{esc(it.status)}}</div></div>`).join('');
       }}
       builtin.appendChild(c);
     }}
 
     const area = document.getElementById('unpacked-area');
+    const cwsBox = `<div class="card card-wide" style="margin-bottom:12px;">
+      <div class="card-top"><div class="ext-icon">+</div><div class="card-meta"><div class="card-title">Install Chrome Web Store Extension</div><div class="card-desc">Paste any Chrome Web Store link or extension ID (works with Proton Pass, Bitwarden, and Manifest V3 extensions).</div></div></div>
+      <div class="dl-row" style="margin-top:6px;"><input class="dl-input" id="cws-input" placeholder="https://chromewebstore.google.com/detail/... or 32-char ID" /><button class="btn btn-blue" id="cws-install-btn">Install Extension</button></div>
+      ${{st.ext_status ? `<div class="ver" style="margin-top:6px;color:#93c5fd;">${{esc(st.ext_status)}}</div>` : ''}}
+    </div>`;
     const exts = (st.extensions || []).filter(e => match(e.name + ' ' + e.description + ' ' + e.folder, null));
     if (!exts.length) {{
-      area.innerHTML = `<div class="empty">No unpacked Chrome / Edge extensions loaded yet.<br/>Drop any unpacked extension folder (containing <code>manifest.json</code>) into the folder below and restart Sequoia.</div><div class="path-box" style="margin-top:10px;">${{esc(st.extensions_dir || '')}}</div>`;
+      area.innerHTML = cwsBox + `<div class="empty">No Chrome / Edge extensions installed yet.<br/>Use 1-click install for <b>Proton Pass</b> &amp; <b>Bitwarden</b> in the Store tab, paste a Chrome Web Store link above, or drop an unpacked folder into the folder below.</div><div class="path-box" style="margin-top:10px;">${{esc(st.extensions_dir || '')}}</div>`;
     }} else {{
       const g = document.createElement('div'); g.className = 'grid';
       for (const e of exts) {{
         const c = document.createElement('div'); c.className = 'card';
-        c.innerHTML = `<div class="card-top"><div class="ext-icon">${{esc((e.name || 'E').charAt(0).toUpperCase())}}</div><div class="card-meta"><div class="card-title">${{esc(e.name)}} <span class="ver">v${{esc(e.version || '1.0')}}</span></div><div class="card-desc">${{esc(e.description || 'Unpacked Chrome/Edge extension.')}}</div></div></div><div class="card-foot"><span class="badge emerald">Loaded</span><span class="ver">${{esc(e.folder)}}</span></div>`;
+        c.innerHTML = `<div class="card-top"><div class="ext-icon">${{esc((e.name || 'E').charAt(0).toUpperCase())}}</div><div class="card-meta"><div class="card-title">${{esc(e.name)}} <span class="ver">v${{esc(e.version || '1.0')}}</span></div><div class="card-desc">${{esc(e.description || 'Chrome / Edge MV3 extension.')}}</div></div></div><div class="card-foot"><span class="badge emerald">Loaded</span><div style="display:flex;gap:6px;">${{e.has_popup ? `<button class="btn btn-blue" data-open="${{esc(e.folder)}}" style="height:28px;padding:0 11px;font-size:11.4px;">Open Popup</button>` : ''}}<button class="btn" data-rm="${{esc(e.folder)}}" style="height:28px;padding:0 11px;font-size:11.4px;color:#f87171;">Remove</button></div></div>`;
+        const ob = c.querySelector('[data-open]'); if (ob) ob.addEventListener('click', () => send({{ type: 'open_extension_popup', folder: e.folder }}));
+        c.querySelector('[data-rm]').addEventListener('click', () => send({{ type: 'uninstall_extension', folder: e.folder }}));
         g.appendChild(c);
       }}
-      area.innerHTML = ''; area.appendChild(g);
+      area.innerHTML = cwsBox; area.appendChild(g);
       const p = document.createElement('div'); p.className = 'path-box'; p.style.marginTop = '10px'; p.textContent = st.extensions_dir || ''; area.appendChild(p);
+    }}
+    const cwsBtn = area.querySelector('#cws-install-btn');
+    const cwsInp = area.querySelector('#cws-input');
+    if (cwsBtn && cwsInp) {{
+      cwsBtn.addEventListener('click', () => {{ const v = cwsInp.value.trim(); if (v) send({{ type: 'install_cws_extension', id: v, slug: '' }}); }});
+      cwsInp.addEventListener('keydown', (e) => {{ if (e.key === 'Enter' && cwsInp.value.trim()) send({{ type: 'install_cws_extension', id: cwsInp.value.trim(), slug: '' }}); }});
     }}
 
     const catalog = (st.store_catalog && st.store_catalog.length) ? st.store_catalog : DEFAULT_CURATED;
     const rec = document.getElementById('rec-grid');
     rec.innerHTML = '';
     for (const r of catalog.filter(x => match(x.name + ' ' + x.desc, x.cat || x.tag))) {{
+      const installed = r.slug ? (st.extensions || []).some(e => e.folder === r.slug) : false;
       const c = document.createElement('div'); c.className = 'card';
-      c.innerHTML = `<div class="card-top"><div class="ext-icon">${{esc((r.name || 'E').charAt(0))}}</div><div class="card-meta"><div class="card-title">${{esc(r.name)}}</div><div class="card-desc">${{esc(r.desc)}}</div></div></div><div class="card-foot"><span class="badge">${{esc(r.cat || r.tag || 'Extension')}}</span><button class="btn" style="height:30px;padding:0 12px;font-size:11.6px;">Get ↗</button></div>`;
-      c.querySelector('button').addEventListener('click', () => send({{ type: 'open_url_new_tab', url: r.url }}));
+      const actionHtml = r.cws_id
+        ? (installed
+            ? `<div style="display:flex;gap:6px;"><button class="btn btn-blue" data-act="popup" style="height:30px;padding:0 12px;font-size:11.6px;">Open Popup</button><button class="btn" data-act="vault" style="height:30px;padding:0 10px;font-size:11.4px;">Vault ↗</button></div>`
+            : `<div style="display:flex;gap:6px;"><button class="btn btn-blue" data-act="install" style="height:30px;padding:0 12px;font-size:11.6px;">Install Extension</button><button class="btn" data-act="vault" style="height:30px;padding:0 10px;font-size:11.4px;">Web ↗</button></div>`)
+        : `<button class="btn" data-act="get" style="height:30px;padding:0 12px;font-size:11.6px;">Get ↗</button>`;
+      c.innerHTML = `<div class="card-top"><div class="ext-icon">${{esc((r.name || 'E').charAt(0))}}</div><div class="card-meta"><div class="card-title">${{esc(r.name)}} ${{installed ? '<span class="ver" style="color:#4ade80;">Installed</span>' : ''}}</div><div class="card-desc">${{esc(r.desc)}}</div></div></div><div class="card-foot"><span class="badge">${{esc(r.cat || r.tag || 'Extension')}}</span>${{actionHtml}}</div>`;
+      const bi = c.querySelector('[data-act="install"]'); if (bi) bi.addEventListener('click', () => send({{ type: 'install_cws_extension', id: r.cws_id, slug: r.slug || '' }}));
+      const bp = c.querySelector('[data-act="popup"]'); if (bp) bp.addEventListener('click', () => send({{ type: 'open_extension_popup', folder: r.slug || '' }}));
+      const bv = c.querySelector('[data-act="vault"]'); if (bv) bv.addEventListener('click', () => send({{ type: 'open_url_new_tab', url: r.url }}));
+      const bg = c.querySelector('[data-act="get"]'); if (bg) bg.addEventListener('click', () => send({{ type: 'open_url_new_tab', url: r.url }}));
       rec.appendChild(c);
     }}
   }}
@@ -2300,10 +2571,11 @@ pub fn render_welcome_html(state_json: &str) -> String {
     --ease: cubic-bezier(0.22, 1, 0.36, 1);
   }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; user-select: none; }}
+  @font-face {{ font-family: "Sequoia Emoji"; src: local("Segoe UI Emoji"); size-adjust: 120%; }}
   html, body {{
     width: 100%; height: 100%; overflow: hidden;
     background: var(--bg); color: var(--text);
-    font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    font-family: "SF Pro Display", "SF Pro Text", "SF Pro Rounded", "Sequoia Emoji", "Segoe UI Emoji", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     transition: background 280ms var(--ease);
   }}
@@ -2403,7 +2675,7 @@ pub fn render_welcome_html(state_json: &str) -> String {
 <div class="shell">
   <div class="panel">
     <div class="brand">
-      <div class="orb"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L6.5 10h2.8L5 16h5.5v5h3v-5H19l-4.3-6h2.8L12 2z"/></svg></div>
+      <div class="orb" style="overflow:hidden;border:0;padding:0;box-shadow:0 6px 18px rgba(0,0,0,0.35);"><img src="/app-icon.png" alt="Sequoia" style="width:100%;height:100%;object-fit:cover;display:block;" /></div>
       <div>
         <h1>Welcome to Sequoia</h1>
         <div class="sub">Personalize your fast, distraction-free browser in seconds.</div>
@@ -2445,7 +2717,7 @@ pub fn render_welcome_html(state_json: &str) -> String {
 
     <div class="step" id="step-2">
       <div class="label">Built-in Power-ups</div>
-      <div class="trow"><div><strong>uBlock Shield</strong><span>Blocks ads &amp; trackers at the network level. DRM-safe.</span></div><button class="switch on" id="sw-ab"></button></div>
+      <div class="trow"><div><strong>Sequoia Shield</strong><span>Blocks ads, trackers, popunders &amp; fishy redirects. DRM-safe.</span></div><button class="switch on" id="sw-ab"></button></div>
       <div class="trow"><div><strong>Sequoia Dark</strong><span>Smart color-preserving dark mode across websites &amp; maps.</span></div><button class="switch on" id="sw-dk"></button></div>
       <div class="trow"><div><strong>Volume Booster (up to 600%)</strong><span>Studio peak-limited boost for crystal clear louder audio.</span></div><button class="switch" id="sw-vb"></button></div>
     </div>
@@ -2575,6 +2847,297 @@ pub const CONTENT_INIT_SCRIPT: &str = r####"
     if (e.button !== 0 || (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
     const hit = edgeHit(e);
     if (hit) { send({ type: 'resize_window', dir: hit[0] }); }
+  }, true);
+
+  // Apply SF Pro font + Apple iOS Color Emoji everywhere without breaking website icon fonts!
+  const injectSequoiaFonts = () => {
+    try {
+      if (document.getElementById('__sq_font_override__')) return;
+      const st = document.createElement('style');
+      st.id = '__sq_font_override__';
+      st.textContent = `
+        @font-face { font-family: "Sequoia Emoji"; src: local("Segoe UI Emoji"); size-adjust: 120%; }
+        @font-face { font-family: "Apple Color Emoji"; src: local("Segoe UI Emoji"); size-adjust: 120%; }
+        @font-face { font-family: "Noto Color Emoji"; src: local("Segoe UI Emoji"); size-adjust: 120%; }
+        @font-face { font-family: "Twemoji Mozilla"; src: local("Segoe UI Emoji"); size-adjust: 120%; }
+        @font-face { font-family: "EmojiOne Color"; src: local("Segoe UI Emoji"); size-adjust: 120%; }
+        html, body {
+          font-family: "SF Pro Text", "SF Pro Display", "SF Pro Rounded", "Sequoia Emoji", "Apple Color Emoji", "Segoe UI Emoji", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+        }
+        code, pre, kbd, samp {
+          font-family: "SF Mono", ui-monospace, Consolas, monospace;
+        }
+      `;
+      (document.head || document.documentElement).appendChild(st);
+    } catch (_) {}
+  };
+  injectSequoiaFonts();
+  document.addEventListener('DOMContentLoaded', injectSequoiaFonts, { once: true });
+
+  // Sleek matte-dark right-click Download Media menu (appears on <video>, <audio>, <img>, or media links!)
+  const MEDIA_EXT_RE = /\.(mp4|mkv|webm|mov|m4v|avi|mp3|wav|flac|m4a|ogg|png|jpe?g|webp|gif|avif)(\?|$)/i;
+  let sqCtxEl = null;
+  const closeCtx = () => { if (sqCtxEl) { sqCtxEl.remove(); sqCtxEl = null; } };
+  const showToast = (msg) => {
+    const t = document.createElement('div');
+    t.textContent = msg;
+    Object.assign(t.style, {
+      position: 'fixed', bottom: '22px', right: '22px', zIndex: '2147483647',
+      padding: '10px 15px', borderRadius: '12px', background: '#14171f', color: '#f3f5fa',
+      border: '1px solid rgba(255,255,255,0.16)', boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
+      fontFamily: '"SF Pro Display", "SF Pro Text", "Sequoia Emoji", "Segoe UI Emoji", system-ui, sans-serif', fontSize: '12.5px', fontWeight: '550',
+      opacity: '0', transform: 'translateY(8px)', transition: 'all 180ms cubic-bezier(0.16, 1, 0.3, 1)',
+    });
+    (document.body || document.documentElement).appendChild(t);
+    requestAnimationFrame(() => { t.style.opacity = '1'; t.style.transform = 'translateY(0)'; });
+    setTimeout(() => { t.style.opacity = '0'; setTimeout(() => t.remove(), 220); }, 2400);
+  };
+  document.addEventListener('click', closeCtx, true);
+  window.addEventListener('blur', closeCtx);
+  window.addEventListener('scroll', closeCtx, true);
+  // Carousel-accurate, highest-quality image resolver (pierces transparent overlays & picks best srcset/original!)
+  const parseBestSrcset = (srcset) => {
+    if (!srcset) return null;
+    let bestUrl = null, bestScore = -1;
+    for (const part of String(srcset).split(',')) {
+      const seg = part.trim().split(/\s+/);
+      const rawUrl = seg[0];
+      if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) continue;
+      let score = 1;
+      const desc = seg[1] || '';
+      const wm = desc.match(/^(\d+)w$/i);
+      const xm = desc.match(/^([\d.]+)x$/i);
+      if (wm) score = Number(wm[1]);
+      else if (xm) score = Number(xm[1]) * 1000;
+      if (score > bestScore) { bestScore = score; bestUrl = rawUrl; }
+    }
+    return bestUrl;
+  };
+  const upgradeToHighRes = (rawUrl) => {
+    try {
+      const u = new URL(rawUrl, location.href);
+      const h = u.hostname.toLowerCase();
+      // X / Twitter original full resolution
+      if (h === 'pbs.twimg.com' && u.pathname.startsWith('/media/')) {
+        u.searchParams.set('name', 'orig');
+        return u.toString();
+      }
+      // Pinterest original full resolution
+      if (h === 'i.pinimg.com' && /\/(236x|474x|564x|736x)\//i.test(u.pathname)) {
+        return rawUrl.replace(/\/(236x|474x|564x|736x)\//i, '/originals/');
+      }
+      // Wikimedia thumbnail -> original
+      if (h.includes('wikimedia.org') && u.pathname.includes('/thumb/')) {
+        const parts = u.pathname.split('/');
+        if (parts.length > 5) {
+          parts.pop();
+          const idx = parts.indexOf('thumb');
+          if (idx >= 0) parts.splice(idx, 1);
+          u.pathname = parts.join('/');
+          return u.toString();
+        }
+      }
+      // Shopify CDN size suffix -> original
+      if (h.includes('shopify.com') && /_(small|medium|large|grande|\d+x\d*)\.(jpe?g|png|webp)/i.test(u.pathname)) {
+        u.pathname = u.pathname.replace(/_(small|medium|large|grande|\d+x\d*)(\.(?:jpe?g|png|webp))/i, '$2');
+        return u.toString();
+      }
+    } catch (_) {}
+    return rawUrl;
+  };
+  const detectImageExt = (rawUrl) => {
+    const s = String(rawUrl || '');
+    const dm = s.match(/^data:image\/([a-z0-9+]+);/i);
+    if (dm) {
+      const m = dm[1].toLowerCase();
+      return m === 'jpeg' ? 'jpg' : m;
+    }
+    try {
+      const u = new URL(s, location.href);
+      const qf = (u.searchParams.get('format') || u.searchParams.get('fm') || u.searchParams.get('ext') || '').toLowerCase();
+      if (/^(jpe?g|png|webp|gif|avif)$/.test(qf)) return qf === 'jpeg' ? 'jpg' : qf;
+      const pm = u.pathname.match(/\.(jpe?g|png|webp|gif|avif)$/i);
+      if (pm) return pm[1].toLowerCase() === 'jpeg' ? 'jpg' : pm[1].toLowerCase();
+    } catch (_) {}
+    return '';
+  };
+  const pickImageUnderPoint = (x, y) => {
+    const pointHits = (document.elementsFromPoint ? document.elementsFromPoint(x, y) : []);
+    const isVisibleRect = (el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 28 || r.height < 28) return false;
+      if (x < r.left - 2 || x > r.right + 2 || y < r.top - 2 || y > r.bottom + 2) return false;
+      const cs = getComputedStyle(el);
+      return cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) > 0.05;
+    };
+    const resolveImgObj = (imgEl) => {
+      let best = '';
+      // Prefer <picture><source srcset> max-res candidate
+      const pic = imgEl.closest ? imgEl.closest('picture') : null;
+      if (pic) {
+        for (const src of pic.querySelectorAll('source[srcset]')) {
+          const cand = parseBestSrcset(src.getAttribute('srcset'));
+          if (cand) best = cand;
+        }
+      }
+      const fromSet = parseBestSrcset(imgEl.getAttribute('srcset'));
+      if (fromSet) best = fromSet;
+      for (const attr of ['data-original', 'data-full-src', 'data-highres', 'data-zoom-image', 'data-large-src', 'data-src']) {
+        const val = imgEl.getAttribute(attr);
+        if (val && /^https?:\/\//i.test(val) && !best) best = val;
+      }
+      const base = imgEl.currentSrc || imgEl.src || '';
+      if (!best && base) best = base;
+      if (!best || (!/^https?:\/\//i.test(best) && !/^data:image\//i.test(best))) return null;
+      const upgraded = /^https?:\/\//i.test(best) ? upgradeToHighRes(best) : best;
+      const fallback = (base && /^https?:\/\//i.test(base)) ? base : best;
+      return { url: upgraded, fallback_url: upgraded !== fallback ? fallback : (best !== upgraded ? best : ''), ext: detectImageExt(best) || detectImageExt(base) };
+    };
+
+    // 1. Direct visible <img> under cursor (pierces carousel overlay buttons/links!)
+    for (const el of pointHits) {
+      if (el.tagName === 'IMG' && isVisibleRect(el)) {
+        const found = resolveImgObj(el);
+        if (found) return found;
+      }
+    }
+    // 2. Child <img> inside a hovered carousel slide wrapper / <picture> / <a> whose rect contains (x, y)
+    for (const el of pointHits) {
+      if (!el.querySelectorAll) continue;
+      if (el === document.body || el === document.documentElement) continue;
+      const imgs = el.querySelectorAll('img');
+      if (!imgs.length || imgs.length > 12) continue;
+      let bestImg = null, bestArea = 0;
+      for (const im of imgs) {
+        if (isVisibleRect(im)) {
+          const r = im.getBoundingClientRect();
+          const area = r.width * r.height;
+          if (area > bestArea) { bestArea = area; bestImg = im; }
+        }
+      }
+      if (bestImg) {
+        const found = resolveImgObj(bestImg);
+        if (found) return found;
+      }
+    }
+    // 3. CSS background-image carousel slide under cursor
+    for (const el of pointHits) {
+      if (el === document.body || el === document.documentElement) continue;
+      if (!isVisibleRect(el)) continue;
+      const bg = getComputedStyle(el).backgroundImage || '';
+      const m = bg.match(/url\(['"]?(https?:\/\/[^'")]+)['"]?\)/i);
+      if (m && m[1]) {
+        const up = upgradeToHighRes(m[1]);
+        return { url: up, fallback_url: up !== m[1] ? m[1] : '', ext: detectImageExt(m[1]) };
+      }
+    }
+    return null;
+  };
+
+  // Carousel-accurate video detector (pierces transparent overlays, buttons, controls & poster images!)
+  const pickVideoUnderPoint = (x, y) => {
+    const pointHits = (document.elementsFromPoint ? document.elementsFromPoint(x, y) : []);
+    const isHitRect = (el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 32 || r.height < 32) return false;
+      if (x < r.left - 4 || x > r.right + 4 || y < r.top - 4 || y > r.bottom + 4) return false;
+      const cs = getComputedStyle(el);
+      return cs.display !== 'none' && cs.visibility !== 'hidden';
+    };
+    // 1. Direct <video> under cursor
+    for (const el of pointHits) {
+      if (el.tagName === 'VIDEO' && isHitRect(el)) return el;
+    }
+    // 2. <video> inside the hovered carousel slide wrapper / article / link / player container
+    for (const el of pointHits) {
+      if (!el.querySelectorAll) continue;
+      if (el === document.body || el === document.documentElement) continue;
+      const vids = el.querySelectorAll('video');
+      if (!vids.length || vids.length > 6) continue;
+      for (const v of vids) {
+        if (isHitRect(v)) return v;
+      }
+    }
+    return null;
+  };
+  const closestPostPermalink = (el, fallbackUrl) => {
+    try {
+      const scope = el && el.closest ? el.closest('article, [role="dialog"], [data-testid="tweet"], shreddit-post') : null;
+      if (scope) {
+        const a = scope.querySelector('a[href*="/reel/"], a[href*="/reels/"], a[href*="/p/"], a[href*="/status/"], a[href*="/video/"], a[href*="/comments/"]');
+        if (a && a.href && /^https?:\/\//i.test(a.href)) return a.href;
+      }
+    } catch (_) {}
+    return fallbackUrl;
+  };
+
+  window.addEventListener('contextmenu', (e) => {
+    closeCtx();
+    const target = e.target;
+    if (!target || !target.closest) return;
+    const items = [];
+    const vid = pickVideoUnderPoint(e.clientX, e.clientY) || target.closest('video');
+    const aud = target.closest('audio');
+    const lnk = target.closest('a[href]');
+    const pageUrl = location.href;
+    const imgInfo = (!vid && !aud) ? pickImageUnderPoint(e.clientX, e.clientY) : null;
+
+    if (vid || (pageUrl && /(youtube\.com\/watch|youtube\.com\/shorts|tiktok\.com|instagram\.com\/reel|vimeo\.com|x\.com\/.*\/status|reddit\.com\/r\/)/i.test(pageUrl) && !imgInfo && !target.closest('input, textarea, a'))) {
+      const postUrl = closestPostPermalink(vid || target, pageUrl);
+      const rawVidSrc = vid ? (vid.currentSrc || vid.src || '') : '';
+      const src = (rawVidSrc && /^https?:\/\//i.test(rawVidSrc)) ? rawVidSrc : postUrl;
+      items.push(['Download Video', () => { send({ type: 'download_media', url: src, referer: pageUrl, mode: 'video' }); showToast('Downloading video in highest quality...'); }]);
+      items.push(['Download Audio', () => { send({ type: 'download_media', url: postUrl, referer: pageUrl, mode: 'audio' }); showToast('Downloading audio (MP3)...'); }]);
+    } else if (aud) {
+      const src = (aud.currentSrc || aud.src || pageUrl);
+      items.push(['Download Audio', () => { send({ type: 'download_media', url: src, referer: pageUrl, mode: src.startsWith('blob:') ? 'audio' : 'direct' }); showToast('Downloading audio...'); }]);
+    } else if (imgInfo) {
+      const extUpper = imgInfo.ext ? imgInfo.ext.toUpperCase() : '';
+      const sendImg = (wantExt, labelText) => {
+        send({ type: 'download_media', url: imgInfo.url, fallback_url: imgInfo.fallback_url || '', referer: pageUrl, desired_ext: wantExt || '', mode: 'direct' });
+        showToast('Downloading ' + labelText + ' (high quality)...');
+      };
+      if (extUpper === 'JPG' || extUpper === 'JPEG') {
+        items.push(['Download Image (JPG)', () => sendImg('jpg', 'JPG image')]);
+      } else if (extUpper === 'PNG') {
+        items.push(['Download Image (PNG)', () => sendImg('png', 'PNG image')]);
+      } else if (extUpper === 'GIF') {
+        items.push(['Download Image (GIF)', () => sendImg('gif', 'GIF image')]);
+      } else if (extUpper === 'WEBP') {
+        items.push(['Download Image (WEBP)', () => sendImg('webp', 'WEBP image')]);
+        items.push(['Download Image (PNG)', () => sendImg('png', 'PNG image')]);
+      } else if (extUpper === 'AVIF') {
+        items.push(['Download Image (AVIF)', () => sendImg('avif', 'AVIF image')]);
+        items.push(['Download Image (PNG)', () => sendImg('png', 'PNG image')]);
+      } else {
+        items.push(['Download Image (JPG / PNG)', () => sendImg('', 'image')]);
+      }
+      if (/^https?:\/\//i.test(imgInfo.url)) {
+        items.push(['Copy Image URL', () => { try { navigator.clipboard.writeText(imgInfo.url); showToast('High-res image URL copied'); } catch (_) {} }]);
+      }
+    } else if (lnk && MEDIA_EXT_RE.test(lnk.href || '')) {
+      items.push(['Download File', () => { send({ type: 'download_media', url: lnk.href, referer: pageUrl, mode: 'direct' }); showToast('Downloading file...'); }]);
+    }
+    if (!items.length) return;
+    e.preventDefault();
+    const menu = document.createElement('div');
+    Object.assign(menu.style, {
+      position: 'fixed', left: Math.min(e.clientX, window.innerWidth - 220) + 'px', top: Math.min(e.clientY, window.innerHeight - 140) + 'px',
+      zIndex: '2147483647', minWidth: '205px', padding: '6px', borderRadius: '13px',
+      background: '#14171f', border: '1px solid rgba(255,255,255,0.16)', boxShadow: '0 14px 36px rgba(0,0,0,0.5)',
+      fontFamily: '"SF Pro Display", "SF Pro Text", "Sequoia Emoji", "Segoe UI Emoji", system-ui, sans-serif', fontSize: '12.4px', color: '#f3f5fa',
+    });
+    for (const [label, fn] of items) {
+      const btn = document.createElement('div');
+      btn.textContent = label;
+      Object.assign(btn.style, { padding: '8px 11px', borderRadius: '8px', cursor: 'pointer', fontWeight: '500' });
+      btn.addEventListener('mouseenter', () => { btn.style.background = '#232938'; });
+      btn.addEventListener('mouseleave', () => { btn.style.background = 'transparent'; });
+      btn.addEventListener('mousedown', (ev) => { ev.preventDefault(); ev.stopPropagation(); closeCtx(); fn(); });
+      menu.appendChild(btn);
+    }
+    (document.body || document.documentElement).appendChild(menu);
+    sqCtxEl = menu;
   }, true);
   window.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;

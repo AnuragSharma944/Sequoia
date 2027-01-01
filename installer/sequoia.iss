@@ -1,5 +1,5 @@
 #define MyAppName "Sequoia"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.3.0"
 #define MyAppPublisher "Anurag Sharma"
 #define MyAppURL "https://github.com/AnuragSharma944/Sequoia"
 #define MyAppExeName "Sequoia.exe"

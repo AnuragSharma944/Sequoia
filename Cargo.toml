@@ -1,6 +1,6 @@
 [package]
 name = "sequoia"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Sequoia — a fast, minimalist desktop web browser built in Rust with wry and tao."
 

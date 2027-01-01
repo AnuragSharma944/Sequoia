@@ -10,6 +10,7 @@ use std::thread;
 pub enum DownloadMode {
     Video,
     Audio,
+    Direct,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -261,12 +262,67 @@ impl Downloader {
         });
     }
 
-    pub fn start_download<F>(self: &Arc<Self>, raw_url: String, mode: DownloadMode, on_update: F)
-    where
+    pub fn start_download_with_opts<F>(
+        self: &Arc<Self>,
+        raw_url: String,
+        mode: DownloadMode,
+        fallback_url: Option<String>,
+        referer: Option<String>,
+        desired_ext: Option<String>,
+        on_update: F,
+    ) where
         F: Fn() + Send + Sync + 'static,
     {
         let url = raw_url.trim().to_string();
         if url.is_empty() {
+            return;
+        }
+        let is_data_url = url.starts_with("data:image/");
+        let effective_mode = if is_data_url || mode == DownloadMode::Direct || is_direct_media_url(&url) {
+            if mode == DownloadMode::Audio { DownloadMode::Audio } else { DownloadMode::Direct }
+        } else {
+            mode
+        };
+        if effective_mode == DownloadMode::Direct {
+            let out_dir = self.output_dir();
+            let id = {
+                let mut g = self.inner.lock().unwrap();
+                let id = g.next_id; g.next_id += 1;
+                g.items.insert(0, DownloadItem {
+                    id,
+                    url: if is_data_url { "inline-image".to_string() } else { url.clone() },
+                    mode: DownloadMode::Direct,
+                    status: "Downloading highest quality media...".to_string(),
+                    progress: 12.0,
+                    done: false,
+                    failed: false,
+                    output_dir: out_dir.display().to_string(),
+                });
+                if g.items.len() > 20 { g.items.truncate(20); }
+                id
+            };
+            on_update();
+            let this = self.clone();
+            let ffmpeg = self.ffmpeg_path();
+            thread::spawn(move || {
+                let res = download_direct_media(
+                    &url,
+                    fallback_url.as_deref(),
+                    referer.as_deref(),
+                    desired_ext.as_deref(),
+                    ffmpeg.as_deref(),
+                    &out_dir,
+                );
+                match res {
+                    Ok(saved_name) => {
+                        this.update_item(id, &format!("Saved: {saved_name}"), 100.0, true, false);
+                    }
+                    Err(msg) => {
+                        this.update_item(id, &msg, 0.0, true, true);
+                    }
+                }
+                on_update();
+            });
             return;
         }
         let Some(yt_dlp) = self.yt_dlp_path() else {
@@ -368,6 +424,7 @@ impl Downloader {
                         "--add-metadata",
                     ]);
                 }
+                DownloadMode::Direct => {}
             }
 
             cmd.arg(&url)
@@ -485,6 +542,13 @@ impl Downloader {
     }
 }
 
+fn is_direct_media_url(url: &str) -> bool {
+    let base = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+    [".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".mp3", ".wav", ".flac", ".m4a", ".ogg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"]
+        .iter()
+        .any(|ext| base.ends_with(ext))
+}
+
 fn ensure_sequoia_subfolder(path: &Path) -> PathBuf {
     let already_named = path
         .file_name()
@@ -588,4 +652,173 @@ fn parse_percent(line: &str) -> Option<f32> {
         .map(|i| i + 1)
         .unwrap_or(0);
     line[start..idx].trim().parse::<f32>().ok()
+}
+
+fn detect_image_ext_from_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("jpg");
+    }
+    if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+        return Some("png");
+    }
+    if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+        return Some("gif");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let brand = &bytes[8..12];
+        if brand == b"avif" || brand == b"avis" || brand == b"mif1" {
+            return Some("avif");
+        }
+    }
+    if bytes.len() >= 2 && &bytes[0..2] == b"BM" {
+        return Some("bmp");
+    }
+    None
+}
+
+fn sanitize_stem(raw: &str) -> String {
+    let s: String = raw
+        .chars()
+        .filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect();
+    let trimmed = s.trim_matches(|c: char| c == ' ' || c == '.');
+    if trimmed.is_empty() {
+        format!("sequoia_image_{}", crate::storage::now_unix())
+    } else if trimmed.len() > 80 {
+        trimmed[..80].to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn unique_dest_path(out_dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    let first = out_dir.join(format!("{stem}.{ext}"));
+    if !first.exists() {
+        return first;
+    }
+    for n in 1..1000u32 {
+        let candidate = out_dir.join(format!("{stem}_{n}.{ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    out_dir.join(format!("{stem}_{}.{ext}", crate::storage::now_unix()))
+}
+
+fn curl_download_to(url: &str, dest: &Path, referer: Option<&str>) -> bool {
+    let mut cmd = Command::new("curl.exe");
+    cmd.args([
+        "-fsSL", "-L", "--max-time", "45",
+        "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    ]);
+    if let Some(r) = referer.filter(|s| s.starts_with("http://") || s.starts_with("https://")) {
+        cmd.arg("-H").arg(format!("Referer: {r}"));
+    }
+    cmd.arg("-o").arg(dest).arg(url);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+        && dest.is_file()
+        && std::fs::metadata(dest).map(|m| m.len() > 32).unwrap_or(false)
+}
+
+fn download_direct_media(
+    url: &str,
+    fallback_url: Option<&str>,
+    referer: Option<&str>,
+    desired_ext: Option<&str>,
+    ffmpeg: Option<&Path>,
+    out_dir: &Path,
+) -> Result<String, String> {
+    let _ = std::fs::create_dir_all(out_dir);
+    let tmp_path = out_dir.join(format!(".sq_dl_{}.tmp", crate::storage::now_unix()));
+
+    let mut url_ext_hint = String::new();
+    let mut stem = String::new();
+
+    if url.starts_with("data:image/") {
+        let Some((header, b64)) = url.split_once(',') else {
+            return Err("Invalid inline image data.".to_string());
+        };
+        let bytes = crate::storage::decode_base64(b64)
+            .ok_or_else(|| "Failed decoding inline image.".to_string())?;
+        std::fs::write(&tmp_path, &bytes).map_err(|e| format!("Failed saving image: {e}"))?;
+        if let Some(mime) = header.strip_prefix("data:image/").and_then(|s| s.split(';').next()) {
+            url_ext_hint = if mime == "jpeg" { "jpg".to_string() } else { mime.to_ascii_lowercase() };
+        }
+        stem = format!("sequoia_image_{}", crate::storage::now_unix());
+    } else {
+        let clean = url.split('?').next().unwrap_or(url);
+        let raw_file = clean.rsplit('/').next().unwrap_or("media_download");
+        if let Some((s, e)) = raw_file.rsplit_once('.') {
+            if matches!(e.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif" | "bmp" | "mp4" | "mkv" | "webm" | "mov" | "mp3" | "wav" | "flac" | "m4a" | "ogg") {
+                stem = sanitize_stem(s);
+                url_ext_hint = if e.eq_ignore_ascii_case("jpeg") { "jpg".to_string() } else { e.to_ascii_lowercase() };
+            }
+        }
+        if stem.is_empty() {
+            stem = sanitize_stem(raw_file);
+        }
+        let mut ok = curl_download_to(url, &tmp_path, referer);
+        if !ok {
+            if let Some(fb) = fallback_url.filter(|s| !s.is_empty() && *s != url) {
+                ok = curl_download_to(fb, &tmp_path, referer);
+            }
+        }
+        if !ok {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err("Direct download failed.".to_string());
+        }
+    }
+
+    // Inspect magic bytes so extension ALWAYS matches true media format!
+    let mut head = [0u8; 32];
+    let n = std::fs::File::open(&tmp_path)
+        .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+        .unwrap_or(0);
+    let actual_ext = detect_image_ext_from_bytes(&head[..n])
+        .map(String::from)
+        .or_else(|| if !url_ext_hint.is_empty() { Some(url_ext_hint.clone()) } else { None })
+        .unwrap_or_else(|| "jpg".to_string());
+
+    let want_ext = desired_ext
+        .map(|s| s.trim_start_matches('.').to_ascii_lowercase())
+        .map(|s| if s == "jpeg" { "jpg".to_string() } else { s })
+        .filter(|s| matches!(s.as_str(), "jpg" | "png" | "webp" | "gif" | "avif"));
+
+    // Convert losslessly / max quality via ffmpeg when user specifically clicked JPG or PNG and source is e.g. WEBP/AVIF
+    if let (Some(target), Some(ff)) = (want_ext.as_deref(), ffmpeg) {
+        if (target == "jpg" || target == "png") && actual_ext != target && matches!(actual_ext.as_str(), "webp" | "avif" | "png" | "jpg" | "bmp") {
+            let final_path = unique_dest_path(out_dir, &stem, target);
+            let mut cmd = Command::new(ff);
+            cmd.arg("-y").arg("-i").arg(&tmp_path);
+            if target == "jpg" {
+                cmd.args(["-q:v", "1"]);
+            }
+            cmd.arg(&final_path);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            if cmd.status().map(|s| s.success()).unwrap_or(false) && final_path.is_file() {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Ok(final_path.file_name().unwrap_or_default().to_string_lossy().to_string());
+            }
+        }
+    }
+
+    let final_path = unique_dest_path(out_dir, &stem, &actual_ext);
+    if std::fs::rename(&tmp_path, &final_path).is_err() {
+        std::fs::copy(&tmp_path, &final_path).map_err(|e| format!("Failed saving file: {e}"))?;
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    Ok(final_path.file_name().unwrap_or_default().to_string_lossy().to_string())
 }

@@ -13,7 +13,9 @@ pub enum SidePanel {
     Adblock,
     Extensions,
     Home,
+    Appearance,
     Settings,
+    Updates,
 }
 
 #[derive(Debug, Clone, Serialize)]
