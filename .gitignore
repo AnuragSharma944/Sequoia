@@ -1,0 +1,7 @@
+/target/
+/Sequoia/
+*.tmp
+*.log
+*.pdb
+.DS_Store
+Thumbs.db

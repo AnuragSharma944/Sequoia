@@ -1,0 +1,1983 @@
+/// Sequoia Browser — Ultra-fast minimalist matte-dark UI rendered on transparent GPU-composited
+/// DWM overlay windows for 100% razor-sharp anti-aliased curves, soft shadows, and zero jagged edges.
+
+pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
+<html lang="en" data-side="left" data-motion="full">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  :root {
+    --bg: #0c0e13;
+    --surface: #151821;
+    --hover: #1e2330;
+    --active: #252b3b;
+    --border: rgba(255, 255, 255, 0.08);
+    --text: #f3f5fa;
+    --text-2: #8c95ab;
+    --text-3: #636b80;
+    --accent: #e5e9f2;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    font-size: 12.8px; -webkit-font-smoothing: antialiased;
+  }
+  html[data-motion="reduced"] * { transition-duration: 0.01ms !important; animation: none !important; }
+
+  .sidebar {
+    position: relative; width: 100%; height: 100%;
+    display: flex; flex-direction: column;
+    padding: 16px 10px 10px 10px;
+    background: var(--bg);
+    border-right: 1px solid var(--border);
+  }
+  html[data-side="right"] .sidebar { border-right: 0; border-left: 1px solid var(--border); }
+
+  .ws-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 6px 8px 6px;
+    font-size: 12px; color: var(--text); font-weight: 600;
+    letter-spacing: -0.01em; flex-shrink: 0; cursor: default;
+  }
+  .ws-brand { display: flex; align-items: center; gap: 7px; }
+  .divider-row { display: flex; align-items: center; gap: 8px; padding: 0 3px; margin-bottom: 10px; flex-shrink: 0; }
+  .divider-line { flex: 1; height: 1px; background: var(--border); }
+  .clear-btn {
+    border: 0; background: transparent; color: var(--text-3);
+    font-size: 10.6px; font-weight: 550; cursor: pointer; padding: 2px 7px; border-radius: 6px;
+    transition: background 140ms var(--ease), color 140ms var(--ease);
+  }
+  .clear-btn:hover { color: var(--text); background: var(--hover); }
+
+  .tabs-wrap {
+    flex: 1; min-height: 40px; overflow-y: auto; overflow-x: hidden;
+    display: flex; flex-direction: column; gap: 3px; scrollbar-width: none;
+  }
+  .tabs-wrap::-webkit-scrollbar { display: none; }
+
+  .tab {
+    position: relative; width: 100%; height: 35px; flex-shrink: 0;
+    border: 1px solid transparent; border-radius: 9px; padding: 0 28px 0 10px;
+    background: transparent; color: var(--text-2);
+    display: flex; align-items: center; gap: 9px;
+    font-size: 12.4px; font-weight: 450; text-align: left; cursor: pointer;
+    transition: background 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease), transform 140ms var(--ease);
+  }
+  .tab:hover { background: var(--surface); color: var(--text); }
+  .tab:active { transform: scale(0.985); }
+  .tab.active { background: var(--active); border-color: var(--border); color: #fff; font-weight: 550; }
+  .tab-dot { width: 16px; height: 16px; border-radius: 4px; flex-shrink: 0; display: grid; place-items: center; font-size: 9.5px; font-weight: 700; color: var(--text); }
+  .tab-dot.loading { border: 1.7px solid rgba(255,255,255,0.2); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; }
+  .tab-title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tab-close {
+    position: absolute; right: 7px; top: 50%; transform: translateY(-50%);
+    width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center;
+    color: var(--text-2); opacity: 0; transition: opacity 130ms var(--ease), background 130ms var(--ease);
+  }
+  .tab:hover .tab-close, .tab.active .tab-close { opacity: 0.75; }
+  .tab-close:hover { opacity: 1; background: rgba(255,255,255,0.14); color: #fff; }
+
+  .new-tab-row {
+    width: 100%; height: 35px; flex-shrink: 0; margin-top: 2px; border: 0; border-radius: 9px;
+    padding: 0 10px; background: transparent; color: var(--text-2);
+    display: flex; align-items: center; gap: 9px; font-size: 12.4px; cursor: pointer;
+    transition: background 140ms var(--ease), color 140ms var(--ease);
+  }
+  .new-tab-row:hover { background: var(--surface); color: #fff; }
+
+  .footer { height: 30px; flex-shrink: 0; margin-top: 6px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px; }
+  .foot-btn {
+    width: 28px; height: 28px; border: 0; border-radius: 7px; background: transparent;
+    color: var(--text-2); display: grid; place-items: center; cursor: pointer;
+    transition: background 140ms var(--ease), color 140ms var(--ease), transform 140ms var(--ease);
+  }
+  .foot-btn:hover { background: var(--hover); color: #fff; }
+  .foot-btn:active { transform: scale(0.92); }
+  .foot-btn.pinned { color: var(--accent); }
+  .foot-btn svg { width: 15px; height: 15px; }
+
+  .resize-handle { position: fixed; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; z-index: 20; }
+  html[data-side="right"] .resize-handle { right: auto; left: 0; }
+  .resize-handle::after { content: ""; position: absolute; top: 0; right: 0; width: 2px; height: 100%; background: transparent; transition: background 150ms var(--ease); }
+  html[data-side="right"] .resize-handle::after { right: auto; left: 0; }
+  .resize-handle:hover::after, .resize-handle.dragging::after { background: rgba(255, 255, 255, 0.36); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="sidebar">
+  <div class="ws-row" id="drag-ws" title="Drag to move window"><div class="ws-brand"><span>Sequoia</span></div></div>
+  <div class="divider-row"><div class="divider-line"></div><button class="clear-btn" id="clear-tabs-btn" title="Close other tabs">Clear</button></div>
+  <div class="tabs-wrap" id="tabs-wrap"></div>
+  <div class="footer" id="drag-foot">
+    <button class="foot-btn" id="collapse-btn" title="Hide Sidebar (Ctrl+\)" data-nodrag="1">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg>
+    </button>
+    <button class="foot-btn" id="foot-new-tab" title="New Tab (Ctrl+T)" data-nodrag="1">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </div>
+  <div class="resize-handle" id="resize-handle" title="Drag to resize sidebar"></div>
+</div>
+<script>
+  const send = (p) => window.ipc.postMessage(JSON.stringify(p));
+  const tabsWrap = document.getElementById('tabs-wrap');
+  const collapseBtn = document.getElementById('collapse-btn');
+  const resizeHandle = document.getElementById('resize-handle');
+  let state = null, lastTabsSig = '', isResizing = false, startScreenX = 0, startWidth = 240;
+
+  resizeHandle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return; e.preventDefault();
+    isResizing = true; startScreenX = e.screenX; startWidth = window.innerWidth;
+    resizeHandle.classList.add('dragging'); resizeHandle.setPointerCapture(e.pointerId);
+  });
+  resizeHandle.addEventListener('pointermove', (e) => {
+    if (!isResizing) return;
+    const isRight = document.documentElement.dataset.side === 'right';
+    const delta = isRight ? (startScreenX - e.screenX) : (e.screenX - startScreenX);
+    send({ type: 'sidebar_resize', width: Math.max(180, Math.min(420, Math.round(startWidth + delta))) });
+  });
+  function stopResize(e) {
+    if (!isResizing) return; isResizing = false; resizeHandle.classList.remove('dragging');
+    try { resizeHandle.releasePointerCapture(e.pointerId); } catch (_) {}
+    send({ type: 'sidebar_resize_end' });
+  }
+  resizeHandle.addEventListener('pointerup', stopResize);
+  resizeHandle.addEventListener('pointercancel', stopResize);
+
+  for (const el of [document.getElementById('drag-ws'), document.getElementById('drag-foot'), tabsWrap]) {
+    el.addEventListener('mousedown', (e) => { if (e.button === 0 && !e.target.closest('[data-nodrag], button, .tab, .new-tab-row')) send({ type: 'window_drag' }); });
+    el.addEventListener('dblclick', (e) => { if (!e.target.closest('[data-nodrag], button, .tab, .new-tab-row')) send({ type: 'window_toggle_maximize' }); });
+  }
+  document.getElementById('clear-tabs-btn').addEventListener('click', () => send({ type: 'clear_other_tabs' }));
+  document.getElementById('collapse-btn').addEventListener('click', () => send({ type: 'toggle_sidebar' }));
+  document.getElementById('foot-new-tab').addEventListener('click', () => send({ type: 'new_tab' }));
+
+  function iconForTab(tab) {
+    if (!tab.host) return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="1.8" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+    if (tab.host.includes('github.com')) return '<svg width="14" height="14" viewBox="0 0 24 24" fill="#e6edf3"><path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.9 1.3 1.9 1.3 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.3.5-2.4 1.3-3.2-.1-.3-.6-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.4 11.4 0 0 1 6 0C17.3 5 18.3 5.3 18.3 5.3c.7 1.7.2 2.9.1 3.2.8.8 1.3 1.9 1.3 3.2 0 4.7-2.8 5.7-5.5 6 .4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5z"/></svg>';
+    return tab.host.replace(/^www\./, '').charAt(0).toUpperCase();
+  }
+  function renderTabs(tabs, activeId) {
+    const sig = tabs.map(t => `${t.id}:${t.title}:${t.host}:${t.is_loading ? 1 : 0}`).join('|') + '#' + activeId;
+    if (sig === lastTabsSig) return; lastTabsSig = sig; tabsWrap.innerHTML = '';
+    for (const tab of tabs) {
+      const btn = document.createElement('button'); btn.type = 'button';
+      btn.className = 'tab' + (tab.id === activeId ? ' active' : '');
+      btn.title = tab.title || tab.url || 'New Tab';
+      const dot = document.createElement('span'); dot.className = 'tab-dot' + (tab.is_loading ? ' loading' : '');
+      if (!tab.is_loading) dot.innerHTML = iconForTab(tab);
+      const title = document.createElement('span'); title.className = 'tab-title'; title.textContent = tab.title || 'New Tab';
+      const close = document.createElement('span'); close.className = 'tab-close';
+      close.innerHTML = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+      close.addEventListener('click', (e) => { e.stopPropagation(); send({ type: 'close_tab', id: tab.id }); });
+      btn.addEventListener('click', () => send({ type: 'switch_tab', id: tab.id }));
+      btn.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); send({ type: 'close_tab', id: tab.id }); } });
+      btn.appendChild(dot); btn.appendChild(title); btn.appendChild(close); tabsWrap.appendChild(btn);
+    }
+    const newRow = document.createElement('button'); newRow.type = 'button'; newRow.className = 'new-tab-row';
+    newRow.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>New Tab</span>';
+    newRow.addEventListener('click', () => send({ type: 'new_tab' }));
+    tabsWrap.appendChild(newRow);
+  }
+  window.__SIDEBAR_SYNC__ = (next) => {
+    state = next;
+    document.documentElement.dataset.side = state.sidebar_side === 'right' ? 'right' : 'left';
+    document.documentElement.dataset.motion = state.reduced_motion ? 'reduced' : 'full';
+    collapseBtn.classList.toggle('pinned', !state.sidebar_collapsed);
+    collapseBtn.title = state.sidebar_collapsed ? 'Pin Sidebar Open (Ctrl+\\)' : 'Hide Sidebar (Ctrl+\\)';
+    renderTabs(state.tabs, state.active_tab_id);
+  };
+  window.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || e.target.closest('#resize-handle, button, input, .tab, .new-tab-row')) return;
+    const isRight = document.documentElement.dataset.side === 'right';
+    const edge = 7;
+    const nearW = !isRight && e.clientX <= edge;
+    const nearE = isRight && e.clientX >= window.innerWidth - edge;
+    const nearN = e.clientY <= edge;
+    const nearS = e.clientY >= window.innerHeight - edge;
+    let dir = '';
+    if (nearN && nearW) dir = 'NorthWest';
+    else if (nearN && nearE) dir = 'NorthEast';
+    else if (nearS && nearW) dir = 'SouthWest';
+    else if (nearS && nearE) dir = 'SouthEast';
+    else if (nearE) dir = 'East';
+    else if (nearW) dir = 'West';
+    else if (nearS) dir = 'South';
+    else if (nearN) dir = 'North';
+    if (dir) { e.preventDefault(); send({ type: 'resize_window', dir }); }
+  }, true);
+  window.addEventListener('keydown', (e) => {
+    const mod = e.ctrlKey || e.metaKey; const key = e.key.toLowerCase();
+    if (mod && key === 't') { e.preventDefault(); send({ type: 'new_tab' }); }
+    else if (mod && key === 'w') { e.preventDefault(); send({ type: 'close_active_tab' }); }
+    else if (mod && key === 'l') { e.preventDefault(); send({ type: 'show_topbar_focus' }); }
+    else if (mod && e.key === '\\') { e.preventDefault(); send({ type: 'toggle_sidebar' }); }
+    else if ((mod && key === 'r') || e.key === 'F5') { e.preventDefault(); send({ type: 'reload' }); }
+    else if (mod && key === 'd') { e.preventDefault(); send({ type: 'toggle_bookmark' }); }
+    else if (mod && key === 'b') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'bookmarks' }); }
+    else if (mod && key === 'h') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'history' }); }
+    else if (mod && e.shiftKey && key === 'a') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'adblock' }); }
+    else if (mod && e.key === 'Tab') { e.preventDefault(); send({ type: 'cycle_tab', forward: !e.shiftKey }); }
+    else if (mod && e.key >= '1' && e.key <= '9') { e.preventDefault(); send({ type: 'switch_tab_index', index: Number(e.key) - 1 }); }
+    else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); send({ type: 'go_back' }); }
+    else if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); send({ type: 'go_forward' }); }
+    else if (e.key === 'Escape') { send({ type: 'close_panel' }); }
+  });
+  send({ type: 'ready' });
+</script>
+</body>
+</html>
+"####;
+
+/// Razor-sharp GPU anti-aliased floating Search Pill + separate buttons on a transparent DWM overlay!
+/// ZERO SetWindowRgn jaggies, soft shadows, symmetrical IN/OUT cascades, smooth expanding recommendations.
+pub const TOPBAR_HTML: &str = r####"<!DOCTYPE html>
+<html lang="en" data-motion="full" data-open="false">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  :root {
+    --bg: #14171f;
+    --bg-hover: #212635;
+    --border: rgba(255, 255, 255, 0.13);
+    --text: #f5f7fb;
+    --text-2: #9aa3b8;
+    --green: #c9d1e0;
+    --amber: #f59e0b;
+    --accent: #e5e9f2;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --sleek: cubic-bezier(0.16, 1, 0.3, 1);
+    --spring: cubic-bezier(0.26, 1.24, 0.44, 1);
+    --out: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: transparent !important; color: var(--text);
+    font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    font-size: 13px; -webkit-font-smoothing: antialiased;
+  }
+  html[data-motion="reduced"] * { transition-duration: 0.01ms !important; }
+
+  .cluster {
+    width: 100%; padding: 10px 24px 28px 24px;
+    display: flex; align-items: flex-start; gap: 8px;
+  }
+
+  .item {
+    position: relative;
+    border-radius: 22px; background: var(--bg);
+    border: 1px solid var(--border);
+    box-shadow: 0 5px 14px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.18);
+    will-change: transform, opacity;
+  }
+
+  /* Symmetrical IN & OUT cascading transitions on the ENTIRE button shape + border + shadow + icon */
+  #pill, #back-btn, #forward-btn, #reload-btn, #star-btn {
+    opacity: 0;
+    transition: transform 280ms var(--out), opacity 210ms var(--out), background 140ms var(--ease), border-color 140ms var(--ease);
+  }
+  #pill       { transform: translateY(-18px) scale(0.84); z-index: 6; transition-delay: 140ms; }
+  #reload-btn { transform: translateX(28px) scale(0.58);  z-index: 3; transition-delay: 95ms; }
+  #star-btn   { transform: translateX(-28px) scale(0.58); z-index: 4; transition-delay: 75ms; }
+  #forward-btn{ transform: translateX(36px) scale(0.58);  z-index: 2; transition-delay: 45ms; }
+  #back-btn   { transform: translateX(44px) scale(0.58);  z-index: 1; transition-delay: 0ms; }
+
+  html[data-open="true"] #pill,
+  html[data-open="true"] #reload-btn,
+  html[data-open="true"] #star-btn,
+  html[data-open="true"] #forward-btn,
+  html[data-open="true"] #back-btn {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+    transition: transform 330ms var(--spring), opacity 220ms var(--ease), background 140ms var(--ease), border-color 140ms var(--ease);
+  }
+  html[data-open="true"] #pill       { transition-delay: 0ms; }
+  html[data-open="true"] #reload-btn { transition-delay: 55ms; }
+  html[data-open="true"] #star-btn   { transition-delay: 75ms; }
+  html[data-open="true"] #forward-btn{ transition-delay: 110ms; }
+  html[data-open="true"] #back-btn   { transition-delay: 165ms; }
+
+  .circle-btn {
+    width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%;
+    color: var(--text); display: grid; place-items: center; cursor: pointer;
+  }
+  .circle-btn:hover:not(:disabled) { background: var(--bg-hover); border-color: rgba(255,255,255,0.24); }
+  .circle-btn:active:not(:disabled) .inner { transform: scale(0.84); }
+  .circle-btn:disabled { color: rgba(255,255,255,0.28); cursor: default; }
+  .circle-btn.bookmarked { color: var(--amber); border-color: rgba(245,158,11,0.42); }
+  .circle-btn svg { width: 16px; height: 16px; stroke-width: 2; display: block; }
+  .inner { display: grid; place-items: center; transition: transform 140ms var(--ease); }
+
+  .pill {
+    flex: 1; min-width: 180px;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .pill:focus-within { border-color: rgba(255, 255, 255, 0.28); }
+
+  .pill-top {
+    position: relative; width: 100%; height: 42px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center; padding: 0 9px;
+    cursor: text;
+  }
+
+  .url-status {
+    position: absolute; left: 14px; top: 50%; transform: translateY(-50%);
+    display: grid; place-items: center; color: var(--text-2); pointer-events: none;
+  }
+  .url-status.secure { color: var(--green); }
+  .url-status svg { width: 13.5px; height: 13.5px; }
+
+  #address-input {
+    width: 100%; min-width: 0; border: 0; outline: 0; background: transparent;
+    padding: 0 64px;
+    color: #fff; font-size: 13.6px; font-weight: 500; letter-spacing: -0.01em; font-family: inherit;
+    text-align: center; user-select: text; cursor: text; caret-color: #ffffff;
+  }
+  #address-input::placeholder { color: var(--text-2); font-weight: 450; }
+
+  .pill-right {
+    position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
+    display: flex; align-items: center; gap: 5px;
+  }
+  .yt-dl-btn {
+    display: none; width: 27px; height: 27px; border-radius: 50%; border: 0;
+    background: rgba(255,255,255,0.10); color: #eef1f7; cursor: pointer;
+    place-items: center; flex-shrink: 0; transition: background 140ms var(--ease);
+  }
+  .yt-dl-btn.show { display: grid; }
+  .yt-dl-btn:hover { background: rgba(255,255,255,0.20); color: #fff; }
+
+  .shield-pill {
+    height: 26px; padding: 0 9px; border-radius: 999px; border: 0;
+    background: rgba(255,255,255,0.09); color: #dce2ee;
+    font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+    display: inline-flex; align-items: center; gap: 4px; cursor: pointer; flex-shrink: 0;
+    transition: background 140ms var(--ease), color 140ms var(--ease);
+  }
+  .shield-pill:hover { background: rgba(255,255,255,0.18); color: #fff; }
+  .shield-pill.off { background: rgba(255,255,255,0.05); color: var(--text-2); }
+  .shield-pill svg { width: 12px; height: 12px; }
+
+  /* Silky, unhurried Apple-style expanding recommendations drawer */
+  .recs-wrap {
+    max-height: 0; opacity: 0; overflow: hidden;
+    transition: max-height 440ms var(--sleek), opacity 340ms var(--sleek);
+  }
+  .recs-wrap.has-items { max-height: 332px; opacity: 1; }
+  .recs {
+    border-top: 1px solid rgba(255,255,255,0.07);
+    padding: 6px 7px 7px 7px;
+    display: flex; flex-direction: column; gap: 2px;
+    max-height: 332px; overflow-y: auto; scrollbar-width: none;
+  }
+  .recs::-webkit-scrollbar { display: none; }
+  .rec-row {
+    height: 38px; flex-shrink: 0; border: 0; border-radius: 12px;
+    background: transparent; color: var(--text); width: 100%;
+    padding: 0 7px 0 11px; display: flex; align-items: center; gap: 10px;
+    text-align: left; cursor: pointer;
+    transition: background 150ms var(--sleek), color 150ms var(--sleek);
+    animation: recIn 340ms var(--sleek) both;
+  }
+  @keyframes recIn { from { opacity: 0; transform: translateY(-7px); } to { opacity: 1; transform: translateY(0); } }
+  .rec-row:hover, .rec-row.selected { background: #232938; color: #fff; }
+  .rec-icon {
+    width: 24px; height: 24px; border-radius: 7px; flex-shrink: 0;
+    background: rgba(255,255,255,0.06); color: var(--text-2);
+    display: grid; place-items: center;
+  }
+  .rec-row.selected .rec-icon, .rec-row:hover .rec-icon { background: rgba(255,255,255,0.14); color: #fff; }
+  .rec-icon svg { width: 13px; height: 13px; }
+  .rec-main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+  .rec-title { font-size: 12.8px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rec-sub { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
+  .rec-tag { font-size: 9.8px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: rgba(255,255,255,0.34); flex-shrink: 0; }
+  .rec-del {
+    width: 22px; height: 22px; border-radius: 6px; border: 0; flex-shrink: 0;
+    background: transparent; color: rgba(255,255,255,0.42);
+    display: grid; place-items: center; cursor: pointer; opacity: 0.55;
+    transition: opacity 120ms var(--ease), background 120ms var(--ease), color 120ms var(--ease);
+  }
+  .rec-row:hover .rec-del, .rec-row.selected .rec-del { opacity: 1; }
+  .rec-del:hover { background: rgba(255,255,255,0.16); color: #fff; }
+  .rec-del svg { width: 11px; height: 11px; }
+</style>
+</head>
+<body>
+<div class="cluster">
+  <button class="item circle-btn" id="back-btn" title="Back (Alt+Left)">
+    <span class="inner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></span>
+  </button>
+  <button class="item circle-btn" id="forward-btn" title="Forward (Alt+Right)">
+    <span class="inner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
+  </button>
+  <button class="item circle-btn" id="reload-btn" title="Reload (Ctrl+R)">
+    <span class="inner" id="reload-inner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></span>
+  </button>
+
+  <div class="item pill" id="pill">
+    <div class="pill-top">
+      <span class="url-status" id="url-status">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      </span>
+      <input id="address-input" type="text" spellcheck="false" autocomplete="off" placeholder="Search or enter website" />
+      <div class="pill-right">
+        <button class="yt-dl-btn" id="yt-dl-btn" title="Download YouTube Video / Song (Highest Quality)">
+          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>
+        </button>
+        <button class="shield-pill" id="shield-btn" title="uBlock Shield">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span id="shield-count">0</span>
+        </button>
+      </div>
+    </div>
+    <div class="recs-wrap" id="recs-wrap"><div class="recs" id="recs"></div></div>
+  </div>
+
+  <button class="item circle-btn" id="star-btn" title="Bookmark (Ctrl+D)">
+    <span class="inner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></span>
+  </button>
+</div>
+
+<script>
+  const send = (p) => window.ipc.postMessage(JSON.stringify(p));
+  const addressInput = document.getElementById('address-input');
+  const recsWrap = document.getElementById('recs-wrap');
+  const recsEl = document.getElementById('recs');
+  const backBtn = document.getElementById('back-btn');
+  const forwardBtn = document.getElementById('forward-btn');
+  const reloadBtn = document.getElementById('reload-btn');
+  const reloadInner = document.getElementById('reload-inner');
+  const starBtn = document.getElementById('star-btn');
+  const shieldBtn = document.getElementById('shield-btn');
+  const shieldCount = document.getElementById('shield-count');
+  const urlStatus = document.getElementById('url-status');
+  const ytDlBtn = document.getElementById('yt-dl-btn');
+
+  let state = null, currentFullUrl = '', suggestions = [], selIdx = -1, queryTimer = null;
+
+  const PRETTY_HOSTS = {
+    'youtube.com': 'YouTube.com', 'youtu.be': 'YouTube.com', 'music.youtube.com': 'YouTube Music',
+    'github.com': 'GitHub.com', 'google.com': 'Google.com', 'reddit.com': 'Reddit.com',
+    'instagram.com': 'Instagram.com', 'whatsapp.com': 'WhatsApp.com', 'web.whatsapp.com': 'WhatsApp.com',
+    'pinterest.com': 'Pinterest.com', 'chatgpt.com': 'ChatGPT.com', 'mail.google.com': 'Gmail.com',
+    'netflix.com': 'Netflix.com', 'udemy.com': 'Udemy.com', 'primevideo.com': 'PrimeVideo.com',
+    'hotstar.com': 'Hotstar.com', 'spotify.com': 'Spotify.com', 'open.spotify.com': 'Spotify.com',
+    'wikipedia.org': 'Wikipedia.org', 'news.ycombinator.com': 'Hacker News', 'rust-lang.org': 'Rust-Lang.org',
+    'x.com': 'X.com', 'twitter.com': 'X.com', 'linkedin.com': 'LinkedIn.com', 'twitch.tv': 'Twitch.tv',
+    'discord.com': 'Discord.com', 'stackoverflow.com': 'StackOverflow.com',
+  };
+  function generalizeUrl(raw) {
+    if (!raw) return '';
+    if (raw === 'sequoia://extensions' || raw.includes('rustbrowser.localhost/extensions')) return 'Extensions';
+    try {
+      const u = new URL(raw);
+      const host = u.hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
+      if (host === 'rustbrowser.localhost') return '';
+      if (PRETTY_HOSTS[host]) return PRETTY_HOSTS[host];
+      const parts = host.split('.');
+      if (parts.length >= 2) {
+        const main = parts.slice(-2).join('.');
+        if (PRETTY_HOSTS[main]) return PRETTY_HOSTS[main];
+        parts[0] = parts[0].split('-').map(p => p ? p[0].toUpperCase() + p.slice(1) : '').join('-');
+        return parts.join('.');
+      }
+      return host;
+    } catch { return raw; }
+  }
+
+  function recIconSvg(kind) {
+    if (kind === 'bookmark') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+    if (kind === 'history') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+    if (kind === 'url' || kind === 'site' || kind === 'shortcut') return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>';
+  }
+  function recTag(kind) {
+    if (kind === 'bookmark') return 'Saved';
+    if (kind === 'history') return 'History';
+    if (kind === 'shortcut') return 'Shortcut';
+    if (kind === 'site') return 'Site';
+    if (kind === 'url') return 'Open';
+    return '';
+  }
+
+  function renderSuggestions(list) {
+    const prevKeys = new Set(suggestions.map(s => s.kind + ':' + s.value));
+    suggestions = list || [];
+    if (selIdx >= suggestions.length) selIdx = -1;
+    recsEl.innerHTML = '';
+    if (!suggestions.length) { recsWrap.classList.remove('has-items'); return; }
+    let freshCount = 0;
+    suggestions.forEach((item, idx) => {
+      const btn = document.createElement('div');
+      const isFresh = !prevKeys.has(item.kind + ':' + item.value);
+      btn.className = 'rec-row' + (idx === selIdx ? ' selected' : '');
+      if (isFresh) {
+        btn.style.animationDelay = Math.min(freshCount * 32, 160) + 'ms';
+        freshCount++;
+      } else {
+        btn.style.animation = 'none';
+      }
+      const tag = recTag(item.kind);
+      const showDel = !(idx === 0 && (item.kind === 'search' || item.kind === 'url'));
+      btn.innerHTML = `<span class="rec-icon">${recIconSvg(item.kind)}</span><span class="rec-main"><span class="rec-title"></span><span class="rec-sub"></span></span>${tag ? `<span class="rec-tag">${tag}</span>` : ''}${showDel ? '<button type="button" class="rec-del" title="Remove suggestion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>' : ''}`;
+      btn.querySelector('.rec-title').textContent = item.title;
+      btn.querySelector('.rec-sub').textContent = item.subtitle;
+      const delBtn = btn.querySelector('.rec-del');
+      if (delBtn) {
+        delBtn.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          send({ type: 'dismiss_suggestion', kind: item.kind, value: item.value });
+          const next = suggestions.filter((_, i) => i !== idx);
+          if (selIdx === idx) selIdx = -1;
+          else if (selIdx > idx) selIdx -= 1;
+          renderSuggestions(next);
+          if (!next.length) send({ type: 'close_suggestions' });
+        });
+      }
+      btn.addEventListener('mousedown', (e) => {
+        if (e.target.closest('.rec-del')) return;
+        e.preventDefault();
+        goTo(item.value);
+      });
+      recsEl.appendChild(btn);
+    });
+    recsWrap.classList.add('has-items');
+  }
+  function updateSelHighlight() {
+    recsEl.querySelectorAll('.rec-row').forEach((r, idx) => r.classList.toggle('selected', idx === selIdx));
+  }
+  function goTo(inputVal) {
+    clearTimeout(queryTimer);
+    suggestions = []; selIdx = -1; recsWrap.classList.remove('has-items');
+    send({ type: 'close_suggestions' });
+    send({ type: 'navigate', input: inputVal });
+    addressInput.blur();
+    send({ type: 'topbar_focus', focused: false });
+    send({ type: 'hide_topbar' });
+  }
+
+  window.__TOPBAR_SET_OPEN__ = (open) => {
+    document.documentElement.dataset.open = open ? 'true' : 'false';
+    if (!open) recsWrap.classList.remove('has-items');
+  };
+  window.__TOPBAR_SUGGESTIONS__ = (list) => {
+    if (document.activeElement !== addressInput) return;
+    renderSuggestions(list);
+  };
+
+  backBtn.addEventListener('click', () => send({ type: 'go_back' }));
+  forwardBtn.addEventListener('click', () => send({ type: 'go_forward' }));
+  reloadBtn.addEventListener('click', () => {
+    const active = state?.tabs?.find(t => t.id === state.active_tab_id);
+    if (active && active.is_loading) send({ type: 'stop' }); else send({ type: 'reload' });
+  });
+  ytDlBtn.addEventListener('click', () => send({ type: 'toggle_panel', panel: 'extensions' }));
+  starBtn.addEventListener('click', () => send({ type: 'toggle_bookmark' }));
+  shieldBtn.addEventListener('click', () => send({ type: 'toggle_panel', panel: 'adblock' }));
+  document.querySelector('.pill-top').addEventListener('mousedown', (e) => {
+    if (e.target.closest('button, input')) return;
+    e.preventDefault();
+    addressInput.focus();
+  });
+
+  addressInput.addEventListener('focus', () => {
+    send({ type: 'topbar_focus', focused: true });
+    if (currentFullUrl) addressInput.value = currentFullUrl;
+    addressInput.select();
+    selIdx = -1;
+    // Never pop suggestions on hover / empty focus — only when typing!
+  });
+  addressInput.addEventListener('input', () => {
+    selIdx = -1;
+    clearTimeout(queryTimer);
+    const q = addressInput.value.trim();
+    if (!q) {
+      suggestions = [];
+      recsWrap.classList.remove('has-items');
+      send({ type: 'close_suggestions' });
+      return;
+    }
+    send({ type: 'query_suggestions', query: addressInput.value });
+  });
+  addressInput.addEventListener('blur', () => {
+    clearTimeout(queryTimer);
+    suggestions = []; selIdx = -1; recsWrap.classList.remove('has-items');
+    send({ type: 'close_suggestions' });
+    send({ type: 'topbar_focus', focused: false });
+    addressInput.value = generalizeUrl(currentFullUrl);
+  });
+  addressInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      if (suggestions.length) { e.preventDefault(); selIdx = (selIdx + 1) % suggestions.length; updateSelHighlight(); }
+    } else if (e.key === 'ArrowUp') {
+      if (suggestions.length) { e.preventDefault(); selIdx = selIdx <= 0 ? suggestions.length - 1 : selIdx - 1; updateSelHighlight(); }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (selIdx >= 0 && suggestions[selIdx]) goTo(suggestions[selIdx].value);
+      else goTo(addressInput.value);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      clearTimeout(queryTimer);
+      suggestions = []; selIdx = -1; recsWrap.classList.remove('has-items');
+      send({ type: 'close_suggestions' });
+      addressInput.value = generalizeUrl(currentFullUrl);
+      addressInput.blur();
+      send({ type: 'topbar_focus', focused: false });
+      send({ type: 'hide_topbar' });
+    }
+  });
+
+  window.__FOCUS_ADDRESS__ = () => { if (currentFullUrl) addressInput.value = currentFullUrl; addressInput.focus(); addressInput.select(); };
+  window.__TOPBAR_SYNC__ = (next) => {
+    state = next;
+    document.documentElement.dataset.motion = state.reduced_motion ? 'reduced' : 'full';
+    const active = state.tabs.find(t => t.id === state.active_tab_id);
+    if (!active) return;
+    currentFullUrl = active.display_url || '';
+    if (document.activeElement !== addressInput) addressInput.value = generalizeUrl(currentFullUrl);
+    const u = (active.url || '').toLowerCase();
+    ytDlBtn.classList.toggle('show', u.includes('youtube.com/watch') || u.includes('youtube.com/shorts/') || u.includes('youtu.be/') || u.includes('music.youtube.com/watch'));
+    backBtn.disabled = !active.can_go_back; forwardBtn.disabled = !active.can_go_forward;
+    starBtn.classList.toggle('bookmarked', !!active.is_bookmarked);
+    starBtn.querySelector('svg').setAttribute('fill', active.is_bookmarked ? 'currentColor' : 'none');
+    reloadInner.innerHTML = active.is_loading ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>';
+    if (!active.display_url) { urlStatus.classList.remove('secure'); urlStatus.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>'; }
+    else if (active.is_secure) { urlStatus.classList.add('secure'); urlStatus.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>'; }
+    else { urlStatus.classList.remove('secure'); urlStatus.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/></svg>'; }
+    shieldCount.textContent = active.blocked_count > 99 ? '99+' : String(active.blocked_count || 0);
+    shieldBtn.classList.toggle('off', !state.adblock_enabled);
+  };
+  send({ type: 'ready' });
+</script>
+</body>
+</html>
+"####;
+
+/// Single razor-sharp anti-aliased Windows Controls Pill (`⋯ — □ ×`) on a transparent DWM overlay!
+pub const WINCTL_HTML: &str = r####"<!DOCTYPE html>
+<html lang="en" data-open="false">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  :root {
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --sleek: cubic-bezier(0.16, 1, 0.3, 1);
+    --spring: cubic-bezier(0.26, 1.24, 0.44, 1);
+    --out: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: transparent !important; }
+  .wrap { width: 100%; height: 100%; padding: 10px 20px 28px 20px; display: flex; align-items: flex-start; justify-content: flex-end; }
+  .controls {
+    width: 152px; height: 36px; border-radius: 999px;
+    display: grid; grid-template-columns: repeat(4, 1fr); padding: 3px; gap: 2px;
+    background: #14171f; border: 1px solid rgba(255,255,255,0.13);
+    box-shadow: 0 5px 14px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.18);
+    opacity: 0; transform: translateY(-16px) scale(0.86);
+    transition: transform 240ms var(--out), opacity 190ms var(--out);
+  }
+  html[data-open="true"] .controls {
+    opacity: 1; transform: translateY(0) scale(1);
+    transition: transform 300ms var(--spring), opacity 200ms var(--ease);
+  }
+  .wbtn {
+    border: 0; border-radius: 50%; background: transparent; color: rgba(255,255,255,0.9);
+    display: grid; place-items: center; cursor: pointer;
+    transition: background 120ms var(--ease), color 120ms var(--ease), transform 140ms var(--ease);
+  }
+  .wbtn:hover { background: #242a3a; color: #fff; }
+  .wbtn:active { transform: scale(0.88); }
+  .wbtn.active { background: #2b3246; }
+  .wbtn.close:hover { background: #e81123; color: #fff; }
+  .wbtn svg { width: 10.5px; height: 10.5px; stroke-width: 1.55; }
+  .wbtn.menu svg { width: 14px; height: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="controls">
+    <button class="wbtn menu" id="menu-btn" title="Sequoia Menu & Settings"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+    <button class="wbtn" id="min-btn" title="Minimize"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M1.5 6h9"/></svg></button>
+    <button class="wbtn" id="max-btn" title="Maximize"><svg id="max-icon" viewBox="0 0 12 12" fill="none" stroke="currentColor"><rect x="1.8" y="1.8" width="8.4" height="8.4" rx="1.4"/></svg></button>
+    <button class="wbtn close" id="close-btn" title="Close"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>
+  </div>
+</div>
+<script>
+  const send = (type) => window.ipc.postMessage(JSON.stringify({ type }));
+  window.__WINCTL_SET_OPEN__ = (open) => { document.documentElement.dataset.open = open ? 'true' : 'false'; };
+  window.__SET_MENU_ACTIVE__ = (open) => document.getElementById('menu-btn').classList.toggle('active', !!open);
+  window.__SET_MAXIMIZED__ = (isMax) => {
+    const icon = document.getElementById('max-icon'); const btn = document.getElementById('max-btn');
+    if (isMax) { btn.title = 'Restore'; icon.innerHTML = '<rect x="1.8" y="3.8" width="6.5" height="6.5" rx="1.2"/><path d="M3.8 3.8V2.5a1 1 0 0 1 1-1h4.7a1 1 0 0 1 1 1v4.7a1 1 0 0 1-1 1H8.3"/>'; }
+    else { btn.title = 'Maximize'; icon.innerHTML = '<rect x="1.8" y="1.8" width="8.4" height="8.4" rx="1.4"/>'; }
+  };
+  document.getElementById('menu-btn').addEventListener('click', () => send('toggle_menu'));
+  document.getElementById('min-btn').addEventListener('click', () => send('window_minimize'));
+  document.getElementById('max-btn').addEventListener('click', () => send('window_toggle_maximize'));
+  document.getElementById('close-btn').addEventListener('click', () => send('window_close'));
+  send('ready');
+</script>
+</body>
+</html>
+"####;
+
+pub const MENU_HTML: &str = r####"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: transparent !important; color: #f3f5fa; font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; font-size: 12.6px; -webkit-font-smoothing: antialiased; }
+  .wrap { width: 100%; height: 100%; padding: 12px 24px 32px 24px; }
+  .menu {
+    width: 100%; height: 100%; padding: 7px; border-radius: 16px;
+    border: 1px solid rgba(255,255,255,0.12); background: #14171f;
+    box-shadow: 0 8px 18px rgba(0,0,0,0.34), 0 2px 6px rgba(0,0,0,0.20);
+    display: flex; flex-direction: column; gap: 2px;
+    animation: popIn 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes popIn { from { opacity: 0; transform: scale(0.95) translateY(-6px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+  .mitem { width: 100%; height: 32px; border: 0; border-radius: 9px; background: transparent; color: rgba(243,245,250,0.92); display: flex; align-items: center; gap: 10px; padding: 0 10px; cursor: pointer; font-size: 12.4px; font-weight: 500; transition: background 120ms ease, color 120ms ease; }
+  .mitem:hover { background: #222734; color: #fff; }
+  .mitem svg { width: 14.5px; height: 14.5px; color: #8c95ab; flex-shrink: 0; }
+  .mitem .meta { margin-left: auto; font-size: 10.5px; color: #636b80; font-family: ui-monospace, Consolas, monospace; }
+  .mitem .pill-badge { margin-left: auto; padding: 1px 7px; border-radius: 99px; background: rgba(255,255,255,0.10); color: #dce2ee; font-size: 10.5px; font-weight: 700; }
+  .sep { height: 1px; background: rgba(255,255,255,0.08); margin: 4px 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="menu">
+    <button class="mitem" data-act="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></button>
+    <button class="mitem" data-act="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg><span>Customize Home Page</span></button>
+    <button class="mitem" data-act="adblock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>uBlock Shield</span><span class="pill-badge" id="shield-cnt">0</span></button>
+    <button class="mitem" data-act="extensions_page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span>Extensions</span></button>
+    <button class="mitem" data-act="bookmarks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Bookmarks</span><span class="meta">Ctrl+B</span></button>
+    <button class="mitem" data-act="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg><span>History</span><span class="meta">Ctrl+H</span></button>
+    <div class="sep"></div>
+    <button class="mitem" data-act="toggle_sidebar_side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg><span id="side-label">Move Sidebar to Right</span></button>
+    <button class="mitem" data-act="toggle_sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg><span id="sb-label">Hide Sidebar</span><span class="meta">Ctrl+\</span></button>
+    <button class="mitem" data-act="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search Bar</span><span class="meta">Ctrl+L</span></button>
+    <button class="mitem" data-act="new_tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>New Tab</span><span class="meta">Ctrl+T</span></button>
+  </div>
+</div>
+<script>
+  const send = (p) => window.ipc.postMessage(JSON.stringify(p));
+  document.querySelectorAll('.mitem').forEach(btn => btn.addEventListener('click', () => send({ type: 'action', name: btn.dataset.act })));
+  window.__MENU_SYNC__ = (s) => {
+    document.getElementById('shield-cnt').textContent = s.blocked_count > 99 ? '99+' : String(s.blocked_count || 0);
+    document.getElementById('sb-label').textContent = s.sidebar_collapsed ? 'Show Sidebar' : 'Hide Sidebar';
+    document.getElementById('side-label').textContent = s.sidebar_side === 'right' ? 'Move Sidebar to Left' : 'Move Sidebar to Right';
+  };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') send({ type: 'close' }); });
+</script>
+</body>
+</html>
+"####;
+
+/// Unified centered macOS-style Sequoia Settings window with 0ms instant client-side section switching!
+pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
+<html lang="en" data-motion="full">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  :root {
+    --bg: #12151c; --rail: #0c0e13; --card: #1a1e28; --hover: #232836;
+    --border: rgba(255,255,255,0.11);
+    --text: #f3f5fa; --text-2: #8c95ab;
+    --accent: #3b82f6; --accent-soft: rgba(59,130,246,0.22); --accent-border: rgba(59,130,246,0.62); --accent-text: #ffffff;
+    --blue: #3b82f6; --green: #22c55e;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: transparent !important; color: var(--text); font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; font-size: 13px; -webkit-font-smoothing: antialiased; }
+  html[data-motion="reduced"] * { transition-duration: 0.01ms !important; animation: none !important; }
+
+  .wrap { width: 100%; height: 100%; padding: 32px; }
+  .modal {
+    display: flex; width: 100%; height: 100%;
+    border-radius: 20px; border: 1px solid var(--border);
+    background: var(--bg); overflow: hidden;
+    box-shadow: 0 8px 18px rgba(0, 0, 0, 0.34), 0 2px 6px rgba(0, 0, 0, 0.20);
+    animation: modalIn 190ms var(--ease);
+  }
+  @keyframes modalIn { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
+
+  .rail {
+    width: 214px; flex-shrink: 0; background: var(--rail);
+    border-right: 1px solid rgba(255,255,255,0.07);
+    display: flex; flex-direction: column; padding: 18px 12px 14px 12px; gap: 4px;
+  }
+  .rail-brand {
+    display: flex; align-items: center; gap: 9px;
+    padding: 4px 10px 14px 10px; margin-bottom: 4px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+    cursor: grab;
+  }
+  .rail-brand:active { cursor: grabbing; }
+  .brand-mark {
+    width: 26px; height: 26px; border-radius: 8px;
+    background: linear-gradient(135deg, #143027, #0b1018);
+    border: 1px solid rgba(110,231,183,0.35);
+    display: grid; place-items: center;
+  }
+  .rail-brand h1 { font-size: 14.5px; font-weight: 700; letter-spacing: -0.02em; }
+  .rail-brand span { font-size: 10.5px; color: var(--text-2); display: block; margin-top: 1px; }
+
+  .nav-btn {
+    width: 100%; height: 36px; border: 0; border-radius: 10px;
+    background: transparent; color: var(--text-2);
+    display: flex; align-items: center; gap: 10px; padding: 0 11px;
+    font-size: 12.6px; font-weight: 550; cursor: pointer; text-align: left;
+    transition: background 140ms var(--ease), color 140ms var(--ease);
+  }
+  .nav-btn:hover { background: #161a24; color: var(--text); }
+  .nav-btn.active { background: #222736; color: #fff; font-weight: 600; }
+  .nav-btn svg { width: 15.5px; height: 15.5px; flex-shrink: 0; opacity: 0.85; }
+  .nav-btn.active svg { color: var(--accent); opacity: 1; }
+  .nav-badge { margin-left: auto; padding: 1px 7px; border-radius: 99px; background: rgba(34,197,94,0.18); color: #4ade80; font-size: 10.2px; font-weight: 700; }
+
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .main-head {
+    height: 54px; flex-shrink: 0; padding: 0 18px 0 24px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+    display: flex; align-items: center; justify-content: space-between;
+    cursor: grab;
+  }
+  .main-head:active { cursor: grabbing; }
+  .main-head h2 { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+  .close-btn {
+    width: 30px; height: 30px; border: 0; border-radius: 9px;
+    background: transparent; color: var(--text-2); cursor: pointer;
+    display: grid; place-items: center; transition: background 140ms var(--ease), color 140ms var(--ease);
+  }
+  .close-btn:hover { background: var(--hover); color: #fff; }
+
+  .content { flex: 1; overflow-y: auto; padding: 16px 24px 26px 24px; }
+  .content::-webkit-scrollbar { width: 6px; }
+  .content::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 99px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .grid-2 { grid-template-columns: 1fr; } .rail { width: 178px; } }
+
+  .section-title { font-size: 10.8px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); margin: 14px 0 8px 2px; }
+  .section-title:first-child { margin-top: 2px; }
+  .search-box { width: 100%; height: 35px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.09); background: #0c0e13; color: var(--text); font-size: 12.6px; outline: 0; margin-bottom: 11px; }
+  .search-box:focus { border-color: var(--accent); }
+  .btn { border: 1px solid rgba(255,255,255,0.09); border-radius: 10px; padding: 8px 13px; background: var(--hover); color: #fff; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px; transition: background 140ms var(--ease); }
+  .btn:hover { background: #2b3244; }
+  .btn-primary { background: var(--blue); border-color: transparent; }
+  .btn-primary:hover { background: #2563eb; }
+  .btn-emerald { background: var(--accent); border-color: transparent; color: var(--accent-text); }
+  .btn-emerald:hover { filter: brightness(1.1); background: var(--accent); }
+  .btn-green { background: #16a34a; border-color: transparent; }
+  .btn-green:hover { background: #15803d; }
+  .btn-danger { background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.35); color: #fca5a5; }
+  .btn-full { width: 100%; margin-bottom: 10px; }
+  .row-actions { display: flex; gap: 8px; margin-bottom: 11px; }
+
+  .item { display: flex; align-items: center; gap: 11px; padding: 9px 11px; border-radius: 11px; margin-bottom: 5px; cursor: pointer; background: var(--card); border: 1px solid transparent; transition: background 130ms var(--ease), border-color 130ms var(--ease); }
+  .item:hover { background: var(--hover); border-color: rgba(255,255,255,0.09); }
+  .item-badge { width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0; background: #252b3b; color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+  .item-main { flex: 1; min-width: 0; }
+  .item-title { font-size: 12.6px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item-sub { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .item-actions { display: flex; gap: 3px; opacity: 0; transition: opacity 120ms var(--ease); }
+  .item:hover .item-actions { opacity: 1; }
+  .mini-btn { width: 25px; height: 25px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); cursor: pointer; display: grid; place-items: center; }
+  .mini-btn:hover { background: rgba(255,255,255,0.14); color: #fff; }
+  .mini-btn.del:hover { background: rgba(239,68,68,0.28); color: #fca5a5; }
+  .empty { text-align: center; color: var(--text-2); padding: 40px 16px; font-size: 12.8px; line-height: 1.5; }
+
+  .card { background: var(--card); border: 1px solid rgba(255,255,255,0.07); border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; }
+  .wp-preview { width: 100%; height: 108px; border-radius: 10px; margin: 10px 0; background-size: cover; background-position: center; border: 1px solid rgba(255,255,255,0.08); position: relative; overflow: hidden; }
+  .wp-preview-dim { position: absolute; inset: 0; background: #000; pointer-events: none; }
+  .wp-btns { display: flex; gap: 8px; }
+  .wp-btns .btn { flex: 1; }
+
+  .switch { position: relative; width: 44px; height: 24px; flex-shrink: 0; border-radius: 999px; border: 0; background: #2c3242; cursor: pointer; transition: background 180ms var(--ease); }
+  .switch.on { background: var(--green); }
+  .switch.accent.on { background: var(--accent); }
+  .switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 200ms var(--ease); }
+  .switch.on::after { transform: translateX(20px); }
+
+  .slider-row { margin-top: 11px; }
+  .slider-top { display: flex; justify-content: space-between; font-size: 11.6px; color: var(--text-2); margin-bottom: 6px; }
+  .slider-top strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 5px; border-radius: 99px; background: #0c0e13; outline: 0; cursor: pointer; }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 2px solid var(--accent); box-shadow: 0 2px 6px rgba(0,0,0,0.4); }
+
+  .swatches { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.16); cursor: pointer; transition: transform 140ms var(--ease), border-color 140ms var(--ease); }
+  .swatch:hover { transform: scale(1.1); }
+  .swatch.active { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+
+  .weight-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+  .mini-seg { padding: 7px 4px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.09); background: #0c0e13; color: var(--text-2); font-size: 11.4px; font-weight: 600; cursor: pointer; transition: background 140ms var(--ease), color 140ms var(--ease); }
+  .mini-seg.active { background: var(--accent-soft); border-color: var(--accent-border); color: #fff; }
+
+  .shield-hero { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .shield-left { display: flex; align-items: center; gap: 11px; }
+  .shield-orb { width: 36px; height: 36px; border-radius: 10px; background: rgba(34,197,94,0.16); color: #4ade80; display: grid; place-items: center; flex-shrink: 0; }
+  .shield-orb.off { background: #252b3b; color: var(--text-2); }
+  .shield-orb.blue { background: rgba(59,130,246,0.18); color: #60a5fa; }
+  .shield-orb.red { background: rgba(239,68,68,0.18); color: #f87171; }
+  .shield-hero h3 { font-size: 13.8px; font-weight: 650; }
+  .shield-hero p { font-size: 11.2px; color: var(--text-2); margin-top: 1px; }
+
+  .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+  .stat-val { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat-lbl { font-size: 11.2px; color: var(--text-2); }
+  .add-row { display: flex; gap: 7px; margin-bottom: 9px; }
+  .add-row input { flex: 1; height: 34px; padding: 0 11px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.09); background: #0c0e13; color: var(--text); font-size: 12.2px; outline: 0; }
+  .add-row input:focus { border-color: var(--accent); }
+  .chip-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; font-size: 11.2px; background: #232836; }
+  .chip button { border: 0; background: transparent; color: var(--text-2); cursor: pointer; font-size: 13px; }
+  .log-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border-radius: 8px; margin-bottom: 4px; background: #161a24; font-size: 11.4px; }
+  .log-domain { color: #fca5a5; font-family: ui-monospace, Consolas, monospace; font-size: 10.8px; }
+  .log-time { color: var(--text-2); font-size: 10.4px; }
+
+  .dl-bar { width: 100%; height: 6px; border-radius: 999px; background: #0c0e13; overflow: hidden; margin: 6px 0 4px; }
+  .dl-bar-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width 180ms var(--ease); }
+  .dl-status { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .setting-row + .setting-row { margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.06); }
+  .setting-label { font-size: 12.8px; font-weight: 600; }
+  .setting-desc { font-size: 11.2px; color: var(--text-2); margin-top: 2px; line-height: 1.38; }
+  .side-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 9px; }
+  .side-seg.tri { grid-template-columns: repeat(3, 1fr); }
+  .side-btn { padding: 8px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.09); background: #0c0e13; color: var(--text-2); font-size: 12px; font-weight: 600; cursor: pointer; transition: background 140ms var(--ease), color 140ms var(--ease); }
+  .side-btn.active { background: var(--accent-soft); border-color: var(--accent-border); color: #fff; }
+  .engine-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 9px; }
+  .engine-btn { padding: 8px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.09); background: #0c0e13; color: var(--text-2); font-size: 12px; font-weight: 600; cursor: pointer; transition: background 140ms var(--ease), color 140ms var(--ease); }
+  .engine-btn.active { background: var(--accent-soft); border-color: var(--accent-border); color: #fff; }
+  .color-pick { width: 24px; height: 24px; border: 0; padding: 0; background: transparent; cursor: pointer; border-radius: 50%; overflow: hidden; }
+  .accent-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: middle; }
+  .path-box { margin-top: 7px; padding: 8px 10px; border-radius: 9px; background: #0c0e13; font-family: ui-monospace, Consolas, monospace; font-size: 10.6px; color: var(--text-2); word-break: break-all; }
+  .kbd-row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 12px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+  .kbd-row:last-child { border-bottom: 0; }
+  kbd { font-family: ui-monospace, Consolas, monospace; font-size: 10.6px; padding: 2px 7px; border-radius: 5px; background: #232836; color: #fff; }
+  .sc-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: #141821; border: 1px solid rgba(255,255,255,0.05); margin-bottom: 5px; }
+  .sc-dot { width: 28px; height: 28px; border-radius: 7px; background: #222736; display: grid; place-items: center; font-size: 11.5px; font-weight: 700; flex-shrink: 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="modal">
+    <aside class="rail">
+      <div class="rail-brand" id="drag-brand" title="Drag to move Settings">
+        <div class="brand-mark">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <polygon points="12,3 6,11 18,11" fill="#86efac"/>
+            <polygon points="12,7 4.5,16 19.5,16" fill="#34d399"/>
+            <polygon points="12,11 3.5,20 20.5,20" fill="#10b981"/>
+          </svg>
+        </div>
+        <div><h1>Sequoia</h1><span>Settings &amp; Features</span></div>
+      </div>
+
+      <button class="nav-btn" data-panel="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>General</span></button>
+      <button class="nav-btn" data-panel="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg><span>Home Page</span></button>
+      <button class="nav-btn" data-panel="adblock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>uBlock Shield</span><span class="nav-badge" id="nav-shield">0</span></button>
+      <button class="nav-btn" data-panel="extensions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span>Extensions &amp; YT</span></button>
+      <button class="nav-btn" data-panel="bookmarks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Bookmarks</span></button>
+      <button class="nav-btn" data-panel="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg><span>History</span></button>
+    </aside>
+
+    <section class="main">
+      <div class="main-head" id="drag-head" title="Drag to move Settings">
+        <h2 id="page-title">Settings</h2>
+        <button class="close-btn" id="close-btn" title="Close (Esc)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="content" id="content"></div>
+    </section>
+  </div>
+</div>
+<script>
+  const send = (p) => window.ipc.postMessage(JSON.stringify(p));
+  const contentEl = document.getElementById('content');
+  const titleEl = document.getElementById('page-title');
+  const navShield = document.getElementById('nav-shield');
+  const TITLES = { settings: 'General Settings', home: 'Home Page', adblock: 'uBlock Shield', extensions: 'Extensions & YouTube Downloader', bookmarks: 'Bookmarks', history: 'History' };
+  let state = null, searchQuery = '', newScColor = '#60a5fa';
+
+  document.getElementById('close-btn').addEventListener('click', () => send({ type: 'close_panel' }));
+  for (const el of [document.getElementById('drag-brand'), document.getElementById('drag-head')]) {
+    el.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && !e.target.closest('button, input, a')) {
+        send({ type: 'drag_panel' });
+      }
+    });
+  }
+  // 0ms instant client-side section switching (zero IPC stall!)
+  document.querySelectorAll('.nav-btn').forEach(btn => btn.addEventListener('click', () => {
+    const target = btn.dataset.panel;
+    searchQuery = '';
+    if (state) {
+      state.panel = target;
+      renderActiveSection();
+    }
+    send({ type: 'switch_panel', panel: target });
+  }));
+
+  function esc(s) { return String(s || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+  function hostOf(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } }
+  function relTime(ts) { if (!ts) return ''; const d = Math.max(0, Math.floor(Date.now()/1000) - ts); if (d < 10) return 'just now'; if (d < 60) return d + 's ago'; if (d < 3600) return Math.floor(d/60) + 'm ago'; if (d < 86400) return Math.floor(d/3600) + 'h ago'; return Math.floor(d/86400) + 'd ago'; }
+
+  function renderBookmarks() {
+    const can = state.active_url && state.active_url.startsWith('http') && !state.active_url.includes('rustbrowser.localhost');
+    contentEl.innerHTML = `<div class="row-actions"><input class="search-box" id="panel-search" style="margin:0;flex:1;" placeholder="Search bookmarks..." value="${esc(searchQuery)}" />${can ? `<button class="btn btn-emerald" id="bm-toggle">${state.active_bookmarked ? '★ Saved' : '☆ Save Page'}</button>` : ''}</div><div id="list"></div>`;
+    const tb = document.getElementById('bm-toggle'); if (tb) tb.addEventListener('click', () => send({ type: 'toggle_bookmark' }));
+    document.getElementById('panel-search').addEventListener('input', (e) => { searchQuery = e.target.value; renderList(); });
+    function renderList() {
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = (state.bookmarks || []).filter(b => !q || b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q));
+      const listEl = document.getElementById('list');
+      if (!filtered.length) { listEl.innerHTML = `<div class="empty">${q ? 'No matching bookmarks.' : 'No bookmarks yet. Press Ctrl+D on any page to save it.'}</div>`; return; }
+      listEl.innerHTML = '';
+      for (const b of filtered) {
+        const host = hostOf(b.url); const row = document.createElement('div'); row.className = 'item';
+        row.innerHTML = `<div class="item-badge">${esc((host || 'B').charAt(0).toUpperCase())}</div><div class="item-main"><div class="item-title">${esc(b.title)}</div><div class="item-sub">${esc(host || b.url)}</div></div><div class="item-actions"><button class="mini-btn open-new">↗</button><button class="mini-btn del">✕</button></div>`;
+        row.addEventListener('click', () => send({ type: 'open_url', url: b.url, new_tab: false }));
+        row.querySelector('.open-new').addEventListener('click', (e) => { e.stopPropagation(); send({ type: 'open_url', url: b.url, new_tab: true }); });
+        row.querySelector('.del').addEventListener('click', (e) => { e.stopPropagation(); send({ type: 'remove_bookmark', id: b.id }); });
+        listEl.appendChild(row);
+      }
+    }
+    renderList();
+  }
+
+  function renderHistory() {
+    contentEl.innerHTML = `<div class="row-actions"><input class="search-box" id="panel-search" style="margin:0;flex:1;" placeholder="Search history..." value="${esc(searchQuery)}" /><button class="btn btn-danger" id="clear-hist">Clear All</button></div><div id="list"></div>`;
+    document.getElementById('clear-hist').addEventListener('click', () => send({ type: 'clear_history' }));
+    document.getElementById('panel-search').addEventListener('input', (e) => { searchQuery = e.target.value; renderList(); });
+    function renderList() {
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = (state.history || []).filter(h => !q || h.title.toLowerCase().includes(q) || h.url.toLowerCase().includes(q));
+      const listEl = document.getElementById('list');
+      if (!filtered.length) { listEl.innerHTML = `<div class="empty">${q ? 'No matching history.' : 'Your browsing history will appear here.'}</div>`; return; }
+      listEl.innerHTML = '';
+      for (const h of filtered) {
+        const host = hostOf(h.url); const row = document.createElement('div'); row.className = 'item';
+        row.innerHTML = `<div class="item-badge">${esc((host || 'H').charAt(0).toUpperCase())}</div><div class="item-main"><div class="item-title">${esc(h.title)}</div><div class="item-sub">${esc(host)} · ${relTime(h.visited_at)}${h.visit_count > 1 ? ' · ' + h.visit_count + '×' : ''}</div></div><div class="item-actions"><button class="mini-btn open-new">↗</button><button class="mini-btn del">✕</button></div>`;
+        row.addEventListener('click', () => send({ type: 'open_url', url: h.url, new_tab: false }));
+        row.querySelector('.open-new').addEventListener('click', (e) => { e.stopPropagation(); send({ type: 'open_url', url: h.url, new_tab: true }); });
+        row.querySelector('.del').addEventListener('click', (e) => { e.stopPropagation(); send({ type: 'remove_history', url: h.url }); });
+        listEl.appendChild(row);
+      }
+    }
+    renderList();
+  }
+
+  function renderAdblock() {
+    const ab = state.adblock; const activeHost = hostOf(state.active_url);
+    contentEl.innerHTML = `
+      <div class="card shield-hero"><div class="shield-left"><div class="shield-orb ${ab.enabled ? '' : 'off'}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div><div><h3>uBlock Shield (Built-in)</h3><p>${ab.enabled ? ab.builtin_count + '+ filters + Cosmetic + YT Ad Skip · DRM-safe' : 'Protection paused'}</p></div></div><button class="switch ${ab.enabled ? 'on' : ''}" id="ab-toggle"></button></div>
+      <div class="stats-grid"><div class="card" style="margin:0;"><div class="stat-val" style="color:${ab.enabled ? '#4ade80' : 'var(--text-2)'}">${ab.active_tab_blocked}</div><div class="stat-lbl">Blocked this tab</div></div><div class="card" style="margin:0;"><div class="stat-val">${ab.total_blocked}</div><div class="stat-lbl">Blocked this session</div></div></div>
+      ${activeHost && activeHost !== 'rustbrowser.localhost' ? `<button class="btn btn-full ${ab.current_host_allowlisted ? 'btn-primary' : ''}" id="allow-host-btn">${ab.current_host_allowlisted ? '✓ Whitelisted: ' + esc(activeHost) : 'Allow ads on ' + esc(activeHost)}</button>` : ''}
+      <div class="grid-2">
+        <div class="card" style="margin:0;"><div class="section-title" style="margin-top:0;">Custom Blocklist</div>
+          <div class="add-row"><input id="custom-domain-input" placeholder="e.g. ads.example.com" /><button class="btn btn-primary" id="add-custom-btn">Block</button></div>
+          <div class="chip-list" id="custom-chips"></div>
+        </div>
+        <div class="card" style="margin:0;"><div class="section-title" style="margin-top:0;">Recently Blocked</div><div id="recent-logs"></div></div>
+      </div>`;
+    document.getElementById('ab-toggle').addEventListener('click', () => send({ type: 'set_adblock_enabled', enabled: !ab.enabled }));
+    const al = document.getElementById('allow-host-btn'); if (al) al.addEventListener('click', () => send({ type: 'toggle_allowlist', domain: activeHost }));
+    const inp = document.getElementById('custom-domain-input');
+    const sub = () => { if (inp.value.trim()) { send({ type: 'add_custom_block', domain: inp.value.trim() }); inp.value = ''; } };
+    document.getElementById('add-custom-btn').addEventListener('click', sub);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') sub(); });
+    const cc = document.getElementById('custom-chips');
+    if (!ab.custom_domains.length) cc.innerHTML = '<span style="font-size:11.5px;color:var(--text-2);">No custom rules yet.</span>';
+    else for (const d of ab.custom_domains) { const c = document.createElement('span'); c.className = 'chip'; c.innerHTML = `${esc(d)} <button>×</button>`; c.querySelector('button').addEventListener('click', () => send({ type: 'remove_custom_block', domain: d })); cc.appendChild(c); }
+    const lg = document.getElementById('recent-logs');
+    if (!ab.recent_blocked.length) lg.innerHTML = '<div style="font-size:11.5px;color:var(--text-2);">No trackers blocked yet.</div>';
+    else for (const e of ab.recent_blocked.slice(0, 12)) { const r = document.createElement('div'); r.className = 'log-row'; r.innerHTML = `<span class="log-domain">${esc(e.domain)}</span><span class="log-time">${relTime(e.timestamp)}</span>`; lg.appendChild(r); }
+  }
+
+  function renderExtensions() {
+    const dl = state.downloader || { yt_dlp_ready: false, ffmpeg_ready: false, installing_tools: false, install_status: '', items: [] };
+    const isYt = (state.active_url || '').toLowerCase().includes('youtube.com/watch') || (state.active_url || '').toLowerCase().includes('youtu.be/') || (state.active_url || '').toLowerCase().includes('youtube.com/shorts/') || (state.active_url || '').toLowerCase().includes('music.youtube.com/watch');
+    contentEl.innerHTML = `
+      <div class="card">
+        <div class="shield-hero" style="margin-bottom:10px;"><div class="shield-left"><div class="shield-orb red"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg></div><div><h3>YouTube Highest Quality Downloader</h3><p>${dl.yt_dlp_ready ? (dl.ffmpeg_ready ? '4K MP4 &amp; Best MP3 ready' : 'Install ffmpeg for 4K / MP3') : 'Needs yt-dlp &amp; ffmpeg'}</p></div></div>
+          <button class="btn" id="dl-open-btn">Open Downloads</button>
+        </div>
+        ${!dl.yt_dlp_ready || !dl.ffmpeg_ready ? `<button class="btn btn-primary btn-full" id="dl-install-btn" ${dl.installing_tools ? 'disabled' : ''}>${dl.installing_tools ? 'Installing...' : 'Install yt-dlp &amp; ffmpeg (1-Click)'}</button>` : ''}
+        ${dl.install_status ? `<div class="dl-status" style="margin-bottom:8px;">${esc(dl.install_status)}</div>` : ''}
+        <div class="add-row">
+          <input id="yt-url-input" placeholder="Paste YouTube video / song URL..." value="${isYt ? esc(state.active_url) : ''}" />
+          <button class="btn btn-primary" id="dl-video-btn">↓ Best Video</button>
+          <button class="btn btn-green" id="dl-audio-btn">♪ Best Song</button>
+        </div>
+        <div id="dl-items"></div>
+      </div>
+      <div class="grid-2">
+        <div>
+          <div class="section-title" style="margin-top:4px;">Built-in Extensions</div>
+          <div class="card"><div class="setting-row"><div class="shield-left"><div class="shield-orb ${state.adblock.enabled ? '' : 'off'}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div><div><div class="setting-label">uBlock Shield</div><div class="setting-desc">Ads, trackers, cosmetics &amp; YT ad skip.</div></div></div><button class="switch ${state.adblock.enabled ? 'on' : ''}" id="ext-ublock"></button></div></div>
+          <div class="card">
+            <div class="setting-row"><div class="shield-left"><div class="shield-orb blue"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></div><div><div class="setting-label">Sequoia Dark</div><div class="setting-desc">Smart dark mode without distorting photos or colors.</div></div></div><button class="switch accent ${state.dark_mode_sites ? 'on' : ''}" id="ext-dark"></button></div>
+            <div class="slider-row">
+              <div class="slider-top"><span>Brightness</span><strong id="dk-b-val">${state.dark_mode_brightness ?? 100}%</strong></div>
+              <input type="range" id="dk-b-slider" min="70" max="115" value="${state.dark_mode_brightness ?? 100}" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-top"><span>Contrast</span><strong id="dk-c-val">${state.dark_mode_contrast ?? 100}%</strong></div>
+              <input type="range" id="dk-c-slider" min="85" max="125" value="${state.dark_mode_contrast ?? 100}" />
+            </div>
+            ${(() => {
+              const h = hostOf(state.active_url);
+              if (!h || h === 'rustbrowser.localhost') return '';
+              const paused = (state.dark_mode_disabled_hosts || []).includes(h);
+              return `<button class="btn btn-full" id="dk-site-btn" style="margin-top:10px;margin-bottom:0;">${paused ? 'Enable Sequoia Dark on ' + esc(h) : 'Pause Sequoia Dark on ' + esc(h)}</button>`;
+            })()}
+          </div>
+        </div>
+        <div>
+          <div class="section-title" style="margin-top:4px;">Chrome / Edge Unpacked</div>
+          <div class="card">
+            <div class="setting-desc">Drop unpacked extensions (e.g. official uBlock Origin) into this folder and restart Sequoia.</div>
+            <div class="path-box">${esc(state.extensions_dir || '')}</div>
+            <button class="btn btn-full" id="ext-open-dir" style="margin-top:9px;margin-bottom:7px;">Open Extensions Folder</button>
+            <button class="btn btn-emerald btn-full" id="ext-open-page" style="margin-bottom:0;">Open Full Extensions Page</button>
+            ${(state.loaded_extensions || []).length ? `<div class="chip-list" style="margin-top:8px;">${state.loaded_extensions.map(n => `<span class="chip">✓ ${esc(n)}</span>`).join('')}</div>` : ''}
+          </div>
+        </div>
+      </div>`;
+    const ib = document.getElementById('dl-install-btn'); if (ib) ib.addEventListener('click', () => send({ type: 'install_dl_tools' }));
+    const ui = document.getElementById('yt-url-input');
+    document.getElementById('dl-video-btn').addEventListener('click', () => { const u = ui.value.trim() || state.active_url; if (u) send({ type: 'download_media', url: u, mode: 'video' }); });
+    document.getElementById('dl-audio-btn').addEventListener('click', () => { const u = ui.value.trim() || state.active_url; if (u) send({ type: 'download_media', url: u, mode: 'audio' }); });
+    document.getElementById('dl-open-btn').addEventListener('click', () => send({ type: 'open_downloads_dir' }));
+    document.getElementById('ext-ublock').addEventListener('click', () => send({ type: 'set_adblock_enabled', enabled: !state.adblock.enabled }));
+    document.getElementById('ext-dark').addEventListener('click', () => send({ type: 'set_dark_mode_sites', enabled: !state.dark_mode_sites }));
+    const dkb = document.getElementById('dk-b-slider');
+    dkb.addEventListener('input', () => { document.getElementById('dk-b-val').textContent = dkb.value + '%'; send({ type: 'set_dark_mode_tuning', brightness: Number(dkb.value), contrast: Number(document.getElementById('dk-c-slider').value) }); });
+    const dkc = document.getElementById('dk-c-slider');
+    dkc.addEventListener('input', () => { document.getElementById('dk-c-val').textContent = dkc.value + '%'; send({ type: 'set_dark_mode_tuning', brightness: Number(dkb.value), contrast: Number(dkc.value) }); });
+    const dks = document.getElementById('dk-site-btn');
+    if (dks) dks.addEventListener('click', () => send({ type: 'toggle_dark_mode_host', domain: hostOf(state.active_url) }));
+    document.getElementById('ext-open-dir').addEventListener('click', () => send({ type: 'open_extensions_dir' }));
+    document.getElementById('ext-open-page').addEventListener('click', () => send({ type: 'open_extensions_page' }));
+    const itemsEl = document.getElementById('dl-items');
+    if (dl.items && dl.items.length) {
+      itemsEl.innerHTML = dl.items.slice(0, 5).map(it => `<div style="margin-top:8px;"><div style="display:flex;justify-content:space-between;font-size:11.2px;"><span style="font-weight:600;">${it.mode === 'audio' ? '♪ Song' : '▶ Video'}</span><span style="color:${it.failed ? '#f87171' : (it.done ? '#4ade80' : '#60a5fa')};">${it.done ? (it.failed ? 'Failed' : 'Done') : Math.round(it.progress) + '%'}</span></div><div class="dl-bar"><div class="dl-bar-fill" style="width:${it.progress}%;"></div></div><div class="dl-status">${esc(it.status)}</div></div>`).join('');
+    }
+  }
+
+  function renderHome() {
+    const hc = state.home_config;
+    const wpUrl = `/wallpaper.img?v=${state.wallpaper_version ?? 0}`;
+    const colors = ['#ffffff', '#fbcfe8', '#bae6fd', '#bbf7d0', '#fde68a', '#ddd6fe'];
+    const scColors = ['#60a5fa', '#ff4d4d', '#34d399', '#e879f9', '#fbbf24', '#f97316'];
+    const weights = [[200,'Thin'],[300,'Light'],[400,'Regular'],[500,'Medium'],[600,'SemiBold'],[700,'Bold']];
+    contentEl.innerHTML = `
+      <div class="grid-2">
+        <div>
+          <div class="section-title" style="margin-top:0;">Wallpaper</div>
+          <div class="card">
+            <div class="wp-preview" style="background-image:url('${wpUrl}')"><div class="wp-preview-dim" id="wp-dim-preview" style="opacity:${(hc.wallpaper_dim || 0)/100}"></div></div>
+            <div class="wp-btns"><button class="btn btn-emerald" id="wp-pick-btn">Choose Photo…</button>${state.has_custom_wallpaper ? '<button class="btn" id="wp-reset-btn">Reset</button>' : ''}</div>
+            <input type="file" id="wp-file-input" accept="image/*" style="display:none" />
+            <div class="slider-row">
+              <div class="slider-top"><span>Background Dim</span><strong id="wp-dim-val">${hc.wallpaper_dim || 0}%</strong></div>
+              <input type="range" id="wp-dim-slider" min="0" max="70" value="${hc.wallpaper_dim || 0}" />
+            </div>
+          </div>
+
+          <div class="section-title">Clock</div>
+          <div class="card">
+            <div class="setting-row"><div><div class="setting-label">Show Clock</div></div><button class="switch accent ${hc.show_clock ? 'on' : ''}" id="hc-show-clock"></button></div>
+            <div class="setting-row"><div><div class="setting-label">Show Seconds</div></div><button class="switch accent ${hc.show_seconds ? 'on' : ''}" id="hc-show-sec"></button></div>
+            <div class="setting-row"><div><div class="setting-label">Show Date</div></div><button class="switch accent ${hc.show_date ? 'on' : ''}" id="hc-show-date"></button></div>
+            <div class="side-seg" style="margin-top:11px;">
+              <button class="side-btn ${!hc.clock_24h ? 'active' : ''}" id="hc-fmt-12">12-Hour</button>
+              <button class="side-btn ${hc.clock_24h ? 'active' : ''}" id="hc-fmt-24">24-Hour</button>
+            </div>
+            <div class="slider-row">
+              <div class="slider-top"><span>Clock Size</span><strong id="hc-size-val">${hc.clock_size}%</strong></div>
+              <input type="range" id="hc-size-slider" min="60" max="140" value="${hc.clock_size}" />
+            </div>
+            <div class="section-title" style="margin:12px 0 4px 0;">Font Weight</div>
+            <div class="weight-row">${weights.map(([w, lbl]) => `<button class="mini-seg ${hc.clock_weight === w ? 'active' : ''}" data-weight="${w}">${lbl}</button>`).join('')}</div>
+            <div class="section-title" style="margin:12px 0 2px 0;">Clock Color</div>
+            <div class="swatches">${colors.map(c => `<button class="swatch ${hc.clock_color.toLowerCase() === c ? 'active' : ''}" data-ccolor="${c}" style="background:${c}"></button>`).join('')}</div>
+            <div class="setting-row" style="margin-top:12px;padding-top:11px;border-top:1px solid rgba(255,255,255,0.06);"><div><div class="setting-label">Pill Background</div></div><button class="switch accent ${hc.clock_pill ? 'on' : ''}" id="hc-pill"></button></div>
+            <div class="slider-row">
+              <div class="slider-top"><span>Pill Opacity</span><strong id="hc-alpha-val">${hc.clock_pill_alpha}%</strong></div>
+              <input type="range" id="hc-alpha-slider" min="0" max="90" value="${hc.clock_pill_alpha}" />
+            </div>
+            <div class="section-title" style="margin:12px 0 5px 0;">Greeting (Optional)</div>
+            <input class="search-box" id="hc-greeting" style="margin-bottom:0;" placeholder="e.g. Good evening" value="${esc(hc.greeting || '')}" />
+          </div>
+        </div>
+
+        <div>
+          <div class="section-title" style="margin-top:0;">Home Shortcuts</div>
+          <div class="card">
+            <div class="setting-row" style="margin-bottom:11px;"><div><div class="setting-label">Show Shortcuts</div><div class="setting-desc">Displayed cleanly below the clock on New Tab.</div></div><button class="switch accent ${hc.show_shortcuts ? 'on' : ''}" id="hc-show-sc"></button></div>
+            <div class="add-row"><input id="sc-title" placeholder="Name (e.g. YouTube)" /></div>
+            <div class="add-row"><input id="sc-url" placeholder="URL (e.g. youtube.com)" /><button class="btn btn-emerald" id="sc-add-btn">Add</button></div>
+            <div class="swatches" style="margin:0 0 11px 0;">${scColors.map(c => `<button class="swatch ${newScColor === c ? 'active' : ''}" data-scolor="${c}" style="width:20px;height:20px;background:${c}"></button>`).join('')}</div>
+            <div id="sc-list"></div>
+            <button class="btn btn-full" id="sc-reset-btn" style="margin:10px 0 0 0;">Restore Default Shortcuts</button>
+          </div>
+        </div>
+      </div>`;
+
+    const patchHome = (patch) => send({ type: 'update_home_config', patch });
+    const fi = document.getElementById('wp-file-input');
+    document.getElementById('wp-pick-btn').addEventListener('click', () => fi.click());
+    fi.addEventListener('change', () => {
+      const f = fi.files && fi.files[0]; if (!f) return;
+      const ext = (f.name.split('.').pop() || 'jpg').toLowerCase();
+      const r = new FileReader();
+      r.onload = () => { const res = String(r.result || ''); const c = res.indexOf(','); if (c >= 0) send({ type: 'set_custom_wallpaper', ext, data_b64: res.slice(c + 1) }); };
+      r.readAsDataURL(f);
+    });
+    const rb = document.getElementById('wp-reset-btn'); if (rb) rb.addEventListener('click', () => send({ type: 'reset_wallpaper' }));
+    const dimSl = document.getElementById('wp-dim-slider');
+    dimSl.addEventListener('input', () => {
+      document.getElementById('wp-dim-val').textContent = dimSl.value + '%';
+      document.getElementById('wp-dim-preview').style.opacity = String(dimSl.value / 100);
+      patchHome({ wallpaper_dim: Number(dimSl.value) });
+    });
+
+    document.getElementById('hc-show-clock').addEventListener('click', () => patchHome({ show_clock: !hc.show_clock }));
+    document.getElementById('hc-show-sec').addEventListener('click', () => patchHome({ show_seconds: !hc.show_seconds }));
+    document.getElementById('hc-show-date').addEventListener('click', () => patchHome({ show_date: !hc.show_date }));
+    document.getElementById('hc-fmt-12').addEventListener('click', () => patchHome({ clock_24h: false }));
+    document.getElementById('hc-fmt-24').addEventListener('click', () => patchHome({ clock_24h: true }));
+    const szSl = document.getElementById('hc-size-slider');
+    szSl.addEventListener('input', () => { document.getElementById('hc-size-val').textContent = szSl.value + '%'; patchHome({ clock_size: Number(szSl.value) }); });
+    contentEl.querySelectorAll('[data-weight]').forEach(b => b.addEventListener('click', () => patchHome({ clock_weight: Number(b.dataset.weight) })));
+    contentEl.querySelectorAll('[data-ccolor]').forEach(b => b.addEventListener('click', () => patchHome({ clock_color: b.dataset.ccolor })));
+    document.getElementById('hc-pill').addEventListener('click', () => patchHome({ clock_pill: !hc.clock_pill }));
+    const alSl = document.getElementById('hc-alpha-slider');
+    alSl.addEventListener('input', () => { document.getElementById('hc-alpha-val').textContent = alSl.value + '%'; patchHome({ clock_pill_alpha: Number(alSl.value) }); });
+    document.getElementById('hc-greeting').addEventListener('input', (e) => patchHome({ greeting: e.target.value }));
+
+    document.getElementById('hc-show-sc').addEventListener('click', () => patchHome({ show_shortcuts: !hc.show_shortcuts }));
+    contentEl.querySelectorAll('[data-scolor]').forEach(b => b.addEventListener('click', () => {
+      newScColor = b.dataset.scolor;
+      contentEl.querySelectorAll('[data-scolor]').forEach(x => x.classList.toggle('active', x.dataset.scolor === newScColor));
+    }));
+    const addSc = () => {
+      const title = document.getElementById('sc-title').value.trim();
+      const url = document.getElementById('sc-url').value.trim();
+      if (!url) return;
+      send({ type: 'add_home_shortcut', title, url, color: newScColor });
+      document.getElementById('sc-title').value = '';
+      document.getElementById('sc-url').value = '';
+    };
+    document.getElementById('sc-add-btn').addEventListener('click', addSc);
+    document.getElementById('sc-url').addEventListener('keydown', (e) => { if (e.key === 'Enter') addSc(); });
+    document.getElementById('sc-reset-btn').addEventListener('click', () => send({ type: 'reset_home_shortcuts' }));
+
+    const list = document.getElementById('sc-list');
+    const items = hc.shortcuts || [];
+    if (!items.length) list.innerHTML = '<div style="font-size:11.5px;color:var(--text-2);text-align:center;padding:12px 0;">No shortcuts yet. Add one above!</div>';
+    else for (const s of items) {
+      const row = document.createElement('div'); row.className = 'sc-row';
+      row.innerHTML = `<div class="sc-dot" style="color:${esc(s.color)}">${esc((s.short || s.title || 'W').slice(0,2))}</div><div class="item-main"><div class="item-title">${esc(s.title)}</div><div class="item-sub">${esc(hostOf(s.url) || s.url)}</div></div><button class="mini-btn del" title="Remove">✕</button>`;
+      row.querySelector('.del').addEventListener('click', () => send({ type: 'remove_home_shortcut', url: s.url }));
+      list.appendChild(row);
+    }
+  }
+
+  function renderSettings() {
+    const engines = [['duckduckgo', 'DuckDuckGo'], ['google', 'Google'], ['brave', 'Brave Search'], ['bing', 'Bing']];
+    const accentSwatches = ['#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#f59e0b', '#06b6d4', '#ef4444'];
+    const side = state.sidebar_side === 'right' ? 'right' : 'left';
+    const aMode = state.accent_mode || 'wallpaper';
+    const aColor = state.accent_color || '#3b82f6';
+    const wpAccent = state.wallpaper_accent_color || '#3b82f6';
+    contentEl.innerHTML = `
+      <div class="grid-2">
+        <div>
+          <div class="card">
+            <div class="setting-label">Accent Color</div>
+            <div class="setting-desc">Applies inside Settings &amp; Store only. Match wallpaper, pick custom, or turn off.</div>
+            <div class="side-seg tri">
+              <button class="side-btn ${aMode === 'wallpaper' ? 'active' : ''}" data-amode="wallpaper"><span class="accent-dot" style="background:${esc(wpAccent)}"></span>Wallpaper</button>
+              <button class="side-btn ${aMode === 'custom' ? 'active' : ''}" data-amode="custom">Custom</button>
+              <button class="side-btn ${aMode === 'off' ? 'active' : ''}" data-amode="off">Off</button>
+            </div>
+            ${aMode === 'custom' ? `<div class="swatches" style="margin-top:11px;align-items:center;">${accentSwatches.map(c => `<button class="swatch ${aColor.toLowerCase() === c ? 'active' : ''}" data-acolor="${c}" style="background:${c}"></button>`).join('')}<input type="color" class="color-pick" id="accent-custom-pick" value="${esc(aColor)}" title="Custom color" /></div>` : ''}
+          </div>
+          <div class="card">
+            <div class="setting-label">Sidebar Position</div>
+            <div class="setting-desc">Dock tabs sidebar on the left or right edge.</div>
+            <div class="side-seg">
+              <button class="side-btn ${side === 'left' ? 'active' : ''}" data-side="left">Left</button>
+              <button class="side-btn ${side === 'right' ? 'active' : ''}" data-side="right">Right</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="setting-label">Search Engine</div>
+            <div class="engine-grid">${engines.map(([id, l]) => `<button class="engine-btn ${state.search_engine === id ? 'active' : ''}" data-engine="${id}">${l}</button>`).join('')}</div>
+          </div>
+          <div class="card">
+            <div class="setting-row"><div><div class="setting-label">Reduced Motion</div><div class="setting-desc">Turns off slide &amp; reveal animations.</div></div><button class="switch accent ${state.reduced_motion ? 'on' : ''}" id="motion-toggle"></button></div>
+            <div class="setting-row"><div><div class="setting-label">DRM Streaming Ready</div><div class="setting-desc">PlayReady / Widevine for Netflix &amp; Udemy.</div></div><span class="chip" style="color:#4ade80;">Active</span></div>
+          </div>
+        </div>
+        <div>
+          <div class="card">
+            <div class="setting-label" style="margin-bottom:6px;">Keyboard Shortcuts</div>
+            <div class="kbd-row"><span>Show / hide sidebar</span><kbd>Ctrl + \\</kbd></div>
+            <div class="kbd-row"><span>Show search bar</span><kbd>Ctrl + L</kbd></div>
+            <div class="kbd-row"><span>New / Close tab</span><kbd>Ctrl + T / W</kbd></div>
+            <div class="kbd-row"><span>Bookmark page</span><kbd>Ctrl + D</kbd></div>
+            <div class="kbd-row"><span>Bookmarks / History</span><kbd>Ctrl + B / H</kbd></div>
+            <div class="kbd-row"><span>uBlock Shield</span><kbd>Ctrl + Shift + A</kbd></div>
+          </div>
+          <div class="card">
+            <div class="setting-label">Local Storage</div>
+            <div class="setting-desc">All Sequoia bookmarks, history &amp; preferences stay on your PC.</div>
+            <div class="path-box">${esc(state.storage_path)}</div>
+          </div>
+        </div>
+      </div>`;
+    contentEl.querySelectorAll('[data-amode]').forEach(b => b.addEventListener('click', () => send({ type: 'set_accent_mode', mode: b.dataset.amode })));
+    contentEl.querySelectorAll('[data-acolor]').forEach(b => b.addEventListener('click', () => send({ type: 'set_accent_color', color: b.dataset.acolor })));
+    const cp = document.getElementById('accent-custom-pick'); if (cp) cp.addEventListener('input', (e) => send({ type: 'set_accent_color', color: e.target.value }));
+    contentEl.querySelectorAll('.side-btn[data-side]').forEach(b => b.addEventListener('click', () => send({ type: 'set_sidebar_side', side: b.dataset.side })));
+    document.getElementById('motion-toggle').addEventListener('click', () => send({ type: 'set_reduced_motion', enabled: !state.reduced_motion }));
+    contentEl.querySelectorAll('.engine-btn').forEach(b => b.addEventListener('click', () => send({ type: 'set_search_engine', engine: b.dataset.engine })));
+  }
+
+  function hexToRgb(hex) {
+    const clean = String(hex || '').replace('#', '');
+    if (clean.length !== 6) return [59, 130, 246];
+    const n = parseInt(clean, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function applyAccentCss(mode, customHex, wpHex) {
+    const root = document.documentElement.style;
+    if (mode === 'off') {
+      root.setProperty('--accent', '#e5e9f2');
+      root.setProperty('--accent-soft', 'rgba(255,255,255,0.12)');
+      root.setProperty('--accent-border', 'rgba(255,255,255,0.34)');
+      root.setProperty('--accent-text', '#0c0e13');
+      return;
+    }
+    const hex = mode === 'custom' ? (customHex || '#3b82f6') : (wpHex || '#3b82f6');
+    const [r, g, b] = hexToRgb(hex);
+    const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    root.setProperty('--accent', hex);
+    root.setProperty('--accent-soft', `rgba(${r},${g},${b},0.22)`);
+    root.setProperty('--accent-border', `rgba(${r},${g},${b},0.65)`);
+    root.setProperty('--accent-text', lum > 0.62 ? '#0c0e13' : '#ffffff');
+  }
+
+  let lastExtractedWpVer = -1;
+  function extractWallpaperAccent(ver) {
+    if (ver === lastExtractedWpVer) return;
+    lastExtractedWpVer = ver;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const cv = document.createElement('canvas'); cv.width = 32; cv.height = 32;
+        const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, 32, 32);
+        const data = ctx.getImageData(0, 0, 32, 32).data;
+        let wr = 0, wg = 0, wb = 0, wsum = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i], g = data[i+1], b = data[i+2];
+          const max = Math.max(r, g, b), min = Math.min(r, g, b);
+          const sat = max > 0 ? (max - min) / max : 0;
+          const lum = (0.2126*r + 0.7152*g + 0.0722*b) / 255;
+          if (lum > 0.14 && lum < 0.86 && sat > 0.18) {
+            const w = sat * sat * (1 - Math.abs(lum - 0.5) * 1.2);
+            wr += r * w; wg += g * w; wb += b * w; wsum += w;
+          }
+        }
+        if (wsum > 0.05) {
+          const boost = (v) => Math.max(0, Math.min(255, Math.round(v)));
+          const r = boost(wr / wsum), g = boost(wg / wsum), b = boost(wb / wsum);
+          const hex = '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
+          send({ type: 'set_wallpaper_accent', color: hex });
+        }
+      } catch (_) {}
+    };
+    img.src = `/wallpaper.img?v=${ver}`;
+  }
+
+  function renderActiveSection() {
+    applyAccentCss(state.accent_mode, state.accent_color, state.wallpaper_accent_color);
+    extractWallpaperAccent(state.wallpaper_version ?? 0);
+    titleEl.textContent = TITLES[state.panel] || 'Settings';
+    navShield.textContent = state.adblock?.active_tab_blocked > 99 ? '99+' : String(state.adblock?.active_tab_blocked || 0);
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.panel === state.panel));
+    if (state.panel === 'bookmarks') renderBookmarks();
+    else if (state.panel === 'history') renderHistory();
+    else if (state.panel === 'adblock') renderAdblock();
+    else if (state.panel === 'extensions') renderExtensions();
+    else if (state.panel === 'home') renderHome();
+    else renderSettings();
+  }
+
+  window.__PANEL_SYNC__ = (next) => {
+    const prev = state?.panel; state = next;
+    document.documentElement.dataset.motion = state.reduced_motion ? 'reduced' : 'full';
+    const el = document.activeElement;
+    if (prev === state.panel && (
+      el?.id === 'panel-search' || el?.id === 'custom-domain-input' || el?.id === 'yt-url-input' ||
+      el?.id === 'hc-greeting' || el?.id === 'sc-title' || el?.id === 'sc-url' ||
+      el?.id === 'wp-dim-slider' || el?.id === 'hc-size-slider' || el?.id === 'hc-alpha-slider' ||
+      el?.id === 'dk-b-slider' || el?.id === 'dk-c-slider'
+    )) return;
+    renderActiveSection();
+  };
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') send({ type: 'close_panel' }); });
+  send({ type: 'ready' });
+</script>
+</body>
+</html>
+"####;
+
+/// Clean, ultra-fast Sequoia New Tab / Home Page (no floating Customize button — customize via Settings!).
+pub fn render_newtab_html(home_config_json: &str, reduced_motion: bool, wallpaper_version: u64) -> String {
+    let motion_attr = if reduced_motion { "reduced" } else { "full" };
+    format!(
+        r####"<!DOCTYPE html>
+<html lang="en" data-motion="{motion_attr}">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>New Tab</title>
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; user-select: none; }}
+  html, body {{
+    width: 100%; height: 100%; overflow: hidden; background: #0c0e13;
+    font-family: "SF Pro Display", "SF Pro Text", "SF Pro", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }}
+  .wallpaper {{
+    position: fixed; inset: 0; z-index: 0;
+    background: url("/wallpaper.img?v={wallpaper_version}") center center / cover no-repeat;
+  }}
+  .dim {{ position: fixed; inset: 0; z-index: 1; background: #000; opacity: 0; pointer-events: none; transition: opacity 200ms ease; }}
+  .stage {{
+    position: relative; z-index: 2; width: 100%; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 24px; padding: 32px;
+  }}
+  .greeting {{
+    font-size: clamp(16px, 2vw, 24px); font-weight: 500; letter-spacing: -0.01em;
+    color: rgba(255,255,255,0.94); text-shadow: 0 2px 14px rgba(0,0,0,0.45);
+    display: none;
+  }}
+  .clock-wrap {{ display: flex; flex-direction: column; align-items: center; gap: 10px; }}
+  .clock-pill {{
+    display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: clamp(18px, 2.8vw, 34px) clamp(38px, 5.8vw, 72px);
+    border-radius: clamp(38px, 6.2vw, 72px);
+    background: rgba(14, 16, 22, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    box-shadow: 0 20px 56px rgba(0, 0, 0, 0.30);
+    transition: background 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+  }}
+  .clock-pill.no-pill {{
+    background: transparent !important; border-color: transparent !important; box-shadow: none !important;
+    padding: 0;
+  }}
+  .clock {{
+    font-family: "SF Pro Display", "SF Pro Text", "SF Pro", system-ui, sans-serif;
+    font-size: clamp(58px, 11vw, 152px); font-weight: 400; line-height: 1;
+    letter-spacing: -0.022em; color: #fff; font-variant-numeric: tabular-nums;
+    white-space: nowrap; text-shadow: 0 4px 24px rgba(0,0,0,0.28);
+  }}
+  .date {{
+    margin-top: 8px; font-size: clamp(13px, 1.4vw, 18px); font-weight: 500;
+    color: rgba(255,255,255,0.84); letter-spacing: 0.01em;
+    text-shadow: 0 2px 10px rgba(0,0,0,0.35);
+    display: none;
+  }}
+  .shortcuts {{
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+    gap: 10px; max-width: 760px;
+  }}
+  .sc-tile {{
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    width: 74px; padding: 10px 6px 8px 6px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.14);
+    background: rgba(16, 19, 27, 0.72); color: #f4f6fb; text-decoration: none; cursor: pointer;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.26);
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background 160ms ease, border-color 160ms ease;
+  }}
+  .sc-tile:hover {{ transform: translateY(-3px) scale(1.04); background: rgba(28, 33, 46, 0.88); border-color: rgba(255,255,255,0.28); }}
+  .sc-tile:active {{ transform: scale(0.95); }}
+  .sc-icon {{ width: 32px; height: 32px; border-radius: 10px; background: rgba(255,255,255,0.08); display: grid; place-items: center; }}
+  .sc-icon svg {{ width: 17px; height: 17px; }}
+  .sc-letter {{ font-size: 14px; font-weight: 700; }}
+  .sc-name {{ font-size: 11px; font-weight: 500; color: rgba(255,255,255,0.88); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+</style>
+</head>
+<body>
+<div class="wallpaper" id="wp"></div>
+<div class="dim" id="dim"></div>
+<div class="stage">
+  <div class="greeting" id="greeting"></div>
+  <div class="clock-wrap" id="clock-wrap">
+    <div class="clock-pill" id="clock-pill">
+      <div class="clock" id="clock"></div>
+      <div class="date" id="date"></div>
+    </div>
+  </div>
+  <div class="shortcuts" id="shortcuts"></div>
+</div>
+<script>
+  const send = (p) => {{ try {{ window.ipc && window.ipc.postMessage(JSON.stringify(p)); }} catch (_) {{}} }};
+  let cfg = {home_config_json};
+  const clockWrap = document.getElementById('clock-wrap');
+  const clockPill = document.getElementById('clock-pill');
+  const clockEl = document.getElementById('clock');
+  const dateEl = document.getElementById('date');
+  const greetEl = document.getElementById('greeting');
+  const scEl = document.getElementById('shortcuts');
+  const dimEl = document.getElementById('dim');
+
+  function brandIcon(e) {{
+    const u = (e.url || '').toLowerCase(); const c = e.color || '#f3f4f7';
+    if (u.includes('github.com')) return `<svg viewBox="0 0 24 24" fill="${{c}}"><path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.9 1.3 1.9 1.3 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.3.5-2.4 1.3-3.2-.1-.3-.6-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.4 11.4 0 0 1 6 0C17.3 5 18.3 5.3 18.3 5.3c.7 1.7.2 2.9.1 3.2.8.8 1.3 1.9 1.3 3.2 0 4.7-2.8 5.7-5.5 6 .4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5z"/></svg>`;
+    if (u.includes('youtube.com')) return `<svg viewBox="0 0 24 24" fill="${{c}}"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12a31 31 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12a31 31 0 0 0-.5-5.8zM9.6 15.6V8.4l6.2 3.6-6.2 3.6z"/></svg>`;
+    if (u.includes('whatsapp.com')) return `<svg viewBox="0 0 24 24" fill="${{c}}"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm5.5 14.1c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.4-.8-2.9-1.2-4.7-4.1-4.8-4.3-.1-.2-1.1-1.5-1.1-2.9s.7-2 1-2.3c.2-.3.6-.3.8-.3h.6c.2 0 .4 0 .6.5.2.5.8 1.9.9 2.1.1.2.1.3 0 .5l-.4.5c-.2.2-.3.3-.1.6.2.3.8 1.3 1.7 2.1 1.2 1.1 2.2 1.4 2.5 1.5.3.1.5.1.7-.1l.8-1c.2-.2.4-.2.6-.1l1.9.9c.3.1.5.2.5.4.1.2.1.8-.1 1.4z"/></svg>`;
+    if (u.includes('instagram.com')) return `<svg viewBox="0 0 24 24" fill="none" stroke="${{c}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="${{c}}" stroke="none"/></svg>`;
+    if (u.includes('mail.google.com')) return `<svg viewBox="0 0 24 24" fill="none" stroke="${{c}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2"/><path d="m3 6 9 7 9-7"/></svg>`;
+    if (u.includes('chatgpt.com')) return `<svg viewBox="0 0 24 24" fill="none" stroke="${{c}}" stroke-width="1.9"><circle cx="12" cy="12" r="8"/><path d="M12 4v16M4 12h16M6.3 6.3l11.4 11.4M17.7 6.3 6.3 17.7" opacity="0.65"/></svg>`;
+    if (u.includes('pinterest.com')) return `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="${{c}}" stroke-width="2"/><text x="12" y="16" text-anchor="middle" font-size="12" font-weight="800" fill="${{c}}" font-family="system-ui">P</text></svg>`;
+    if (u.includes('reddit.com')) return `<svg viewBox="0 0 24 24" fill="${{c}}"><circle cx="12" cy="13" r="6.5"/><circle cx="9.6" cy="12.6" r="1" fill="#0c0e13"/><circle cx="14.4" cy="12.6" r="1" fill="#0c0e13"/><circle cx="17.5" cy="6.5" r="1.5"/></svg>`;
+    return `<span class="sc-letter" style="color:${{c}}">${{(e.short || e.title || 'W').slice(0,2)}}</span>`;
+  }}
+
+  function tick() {{
+    const now = new Date();
+    let h = now.getHours();
+    const m = String(now.getMinutes()).padStart(2, '0');
+    const s = String(now.getSeconds()).padStart(2, '0');
+    if (cfg.clock_24h) {{
+      clockEl.textContent = `${{String(h).padStart(2, '0')}}:${{m}}${{cfg.show_seconds ? ':' + s : ''}}`;
+    }} else {{
+      const ap = h >= 12 ? 'PM' : 'AM';
+      h = h % 12 || 12;
+      clockEl.textContent = `${{h}}:${{m}}${{cfg.show_seconds ? ':' + s : ''}} ${{ap}}`;
+    }}
+    dateEl.textContent = now.toLocaleDateString(undefined, {{ weekday: 'long', month: 'long', day: 'numeric' }});
+  }}
+
+  function applyConfig() {{
+    dimEl.style.opacity = String(Math.max(0, Math.min(70, cfg.wallpaper_dim || 0)) / 100);
+    if (cfg.greeting && cfg.greeting.trim()) {{ greetEl.textContent = cfg.greeting.trim(); greetEl.style.display = 'block'; }}
+    else {{ greetEl.style.display = 'none'; }}
+    clockWrap.style.display = cfg.show_clock ? 'flex' : 'none';
+    const scale = Math.max(60, Math.min(140, cfg.clock_size || 100)) / 100;
+    clockEl.style.fontSize = `calc(clamp(58px, 11vw, 152px) * ${{scale}})`;
+    clockEl.style.fontWeight = String(cfg.clock_weight || 400);
+    clockEl.style.color = cfg.clock_color || '#ffffff';
+    dateEl.style.display = cfg.show_date ? 'block' : 'none';
+    clockPill.classList.toggle('no-pill', !cfg.clock_pill);
+    if (cfg.clock_pill) {{
+      const a = Math.max(0, Math.min(90, cfg.clock_pill_alpha ?? 56)) / 100;
+      clockPill.style.background = `rgba(14, 16, 22, ${{a.toFixed(2)}})`;
+    }}
+
+    scEl.innerHTML = '';
+    if (cfg.show_shortcuts && (cfg.shortcuts || []).length) {{
+      scEl.style.display = 'flex';
+      for (const item of cfg.shortcuts) {{
+        const a = document.createElement('a');
+        a.className = 'sc-tile'; a.href = item.url;
+        a.title = `${{item.title}} (Right-click to remove)`;
+        a.innerHTML = `<div class="sc-icon">${{brandIcon(item)}}</div><div class="sc-name"></div>`;
+        a.querySelector('.sc-name').textContent = item.title;
+        a.addEventListener('contextmenu', (ev) => {{ ev.preventDefault(); send({{ type: 'remove_home_shortcut', url: item.url }}); }});
+        scEl.appendChild(a);
+      }}
+    }} else {{ scEl.style.display = 'none'; }}
+    tick();
+  }}
+
+  window.__SET_WALLPAPER__ = (ver) => {{ document.getElementById('wp').style.backgroundImage = `url("/wallpaper.img?v=${{ver}}")`; }};
+  window.__HOME_SYNC__ = (nextCfg, wpVer) => {{ cfg = nextCfg; if (typeof wpVer === 'number') window.__SET_WALLPAPER__(wpVer); applyConfig(); }};
+
+  applyConfig();
+  setInterval(tick, 1000);
+</script>
+</body>
+</html>
+"####
+    )
+}
+
+pub fn render_extensions_page_html(state_json: &str) -> String {
+    format!(
+        r####"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Extensions</title>
+<style>
+  :root {{
+    --bg: #0c0e13; --card: #151821; --card-hover: #1b202c;
+    --border: rgba(255,255,255,0.09); --text: #f3f5fa; --text-2: #8c95ab;
+    --accent: #3b82f6; --accent-soft: rgba(59,130,246,0.20); --accent-border: rgba(59,130,246,0.55); --accent-text: #ffffff;
+    --blue: #3b82f6; --green: #22c55e; --red: #ef4444;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }}
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{
+    min-height: 100%; background: var(--bg); color: var(--text);
+    font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }}
+  .page {{ max-width: 1020px; margin: 0 auto; padding: 52px 32px 64px 32px; }}
+  .header {{
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    flex-wrap: wrap; margin-bottom: 26px; padding-bottom: 20px; border-bottom: 1px solid var(--border);
+  }}
+  .brand {{ display: flex; align-items: center; gap: 14px; }}
+  .brand-orb {{
+    width: 44px; height: 44px; border-radius: 13px;
+    background: linear-gradient(135deg, #143027, #0b1018);
+    border: 1px solid rgba(110,231,183,0.35);
+    display: grid; place-items: center;
+  }}
+  .header h1 {{ font-size: 24px; font-weight: 700; letter-spacing: -0.025em; }}
+  .header p {{ font-size: 13px; color: var(--text-2); margin-top: 2px; }}
+  .actions {{ display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }}
+  .search {{
+    width: 240px; height: 38px; padding: 0 14px; border-radius: 999px;
+    border: 1px solid var(--border); background: #14171f; color: var(--text);
+    font-size: 13px; outline: 0;
+  }}
+  .search:focus {{ border-color: var(--accent); }}
+  .btn {{
+    height: 38px; padding: 0 15px; border-radius: 11px; border: 1px solid var(--border);
+    background: #1b202c; color: #fff; font-size: 12.6px; font-weight: 600;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+    transition: background 140ms var(--ease), transform 140ms var(--ease);
+  }}
+  .btn:hover {{ background: #242b3b; }}
+  .btn:active {{ transform: scale(0.96); }}
+  .btn-emerald {{ background: var(--accent); border-color: transparent; color: var(--accent-text); }}
+  .btn-emerald:hover {{ filter: brightness(1.1); background: var(--accent); }}
+  .btn-blue {{ background: var(--blue); border-color: transparent; }}
+  .btn-blue:hover {{ background: #2563eb; }}
+  .btn-green {{ background: #16a34a; border-color: transparent; }}
+  .btn-green:hover {{ background: #15803d; }}
+
+  .tabs-bar {{ display: flex; align-items: center; gap: 6px; margin-bottom: 18px; flex-wrap: wrap; }}
+  .view-tab {{
+    height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--border);
+    background: #14171f; color: var(--text-2); font-size: 13px; font-weight: 600; cursor: pointer;
+    transition: background 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
+  }}
+  .view-tab:hover {{ color: #fff; background: #1d2230; }}
+  .view-tab.active {{ background: var(--accent-soft); border-color: var(--accent-border); color: #fff; }}
+  .cat-bar {{ display: flex; align-items: center; gap: 7px; margin-left: auto; flex-wrap: wrap; }}
+  .cat-pill {{
+    height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border);
+    background: transparent; color: var(--text-2); font-size: 11.8px; font-weight: 550; cursor: pointer;
+    transition: background 130ms var(--ease), color 130ms var(--ease);
+  }}
+  .cat-pill:hover {{ background: #1c202b; color: #fff; }}
+  .cat-pill.active {{ background: #232836; border-color: rgba(255,255,255,0.22); color: #fff; }}
+  .sec-title {{
+    font-size: 11.4px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.06em; color: var(--text-2); margin: 22px 0 12px 2px;
+  }}
+  .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }}
+  .card {{
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    padding: 18px; display: flex; flex-direction: column; gap: 12px;
+    transition: background 150ms var(--ease), border-color 150ms var(--ease);
+  }}
+  .card:hover {{ background: var(--card-hover); border-color: rgba(255,255,255,0.16); }}
+  .card-wide {{ grid-column: 1 / -1; }}
+  .card-top {{ display: flex; align-items: flex-start; gap: 13px; }}
+  .ext-icon {{
+    width: 40px; height: 40px; border-radius: 11px; flex-shrink: 0;
+    display: grid; place-items: center; font-size: 15px; font-weight: 700;
+    background: rgba(255,255,255,0.06); color: #fff;
+  }}
+  .ext-icon.green {{ background: rgba(34,197,94,0.16); color: #4ade80; }}
+  .ext-icon.red {{ background: rgba(239,68,68,0.16); color: #f87171; }}
+  .ext-icon.blue {{ background: rgba(59,130,246,0.16); color: #60a5fa; }}
+  .ext-icon.emerald {{ background: rgba(16,185,129,0.16); color: #6ee7b7; }}
+  .card-meta {{ flex: 1; min-width: 0; }}
+  .card-title {{ font-size: 14.5px; font-weight: 650; display: flex; align-items: center; gap: 7px; }}
+  .ver {{ font-size: 10.6px; color: var(--text-2); font-weight: 500; }}
+  .card-desc {{ font-size: 12.2px; color: var(--text-2); line-height: 1.45; margin-top: 3px; }}
+  .card-foot {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.06); }}
+  .badge {{ padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 650; background: rgba(255,255,255,0.07); color: var(--text-2); }}
+  .badge.green {{ background: rgba(34,197,94,0.16); color: #4ade80; }}
+  .badge.emerald {{ background: rgba(16,185,129,0.16); color: #6ee7b7; }}
+  .switch {{ position: relative; width: 44px; height: 24px; flex-shrink: 0; border-radius: 999px; border: 0; background: #2c3242; cursor: pointer; transition: background 180ms var(--ease); }}
+  .switch.on {{ background: var(--green); }}
+  .switch.accent.on {{ background: var(--accent); }}
+  .switch::after {{ content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 200ms var(--ease); }}
+  .switch.on::after {{ transform: translateX(20px); }}
+
+  .dl-row {{ display: flex; gap: 9px; flex-wrap: wrap; }}
+  .dl-input {{ flex: 1; min-width: 240px; height: 38px; padding: 0 13px; border-radius: 10px; border: 1px solid var(--border); background: #0c0e13; color: var(--text); font-size: 12.8px; outline: 0; }}
+  .dl-input:focus {{ border-color: var(--accent); }}
+  .dl-bar {{ width: 100%; height: 6px; border-radius: 99px; background: #0c0e13; overflow: hidden; margin: 5px 0 3px; }}
+  .dl-fill {{ height: 100%; background: var(--accent); transition: width 180ms var(--ease); }}
+  .path-box {{ padding: 9px 12px; border-radius: 10px; background: #0c0e13; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--text-2); word-break: break-all; border: 1px solid rgba(255,255,255,0.06); }}
+  .empty {{ padding: 28px; text-align: center; color: var(--text-2); font-size: 13px; line-height: 1.55; background: var(--card); border: 1px dashed rgba(255,255,255,0.14); border-radius: 16px; }}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="header">
+    <div class="brand">
+      <div class="brand-orb">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+          <polygon points="12,3 6,11 18,11" fill="#86efac"/>
+          <polygon points="12,7 4.5,16 19.5,16" fill="#34d399"/>
+          <polygon points="12,11 3.5,20 20.5,20" fill="#10b981"/>
+        </svg>
+      </div>
+      <div><h1>Sequoia Store &amp; Extensions</h1><p>Browse official Sequoia extensions or load unpacked Chrome / Edge builds.</p></div>
+    </div>
+    <div class="actions">
+      <input class="search" id="ext-search" placeholder="Search store &amp; installed..." />
+      <button class="btn" id="refresh-btn">Refresh</button>
+      <button class="btn btn-emerald" id="load-unpacked-btn">+ Load Unpacked</button>
+    </div>
+  </header>
+
+  <div class="tabs-bar">
+    <button class="view-tab active" data-view="store">Store</button>
+    <button class="view-tab" data-view="installed">Installed</button>
+    <div class="cat-bar" id="cat-bar">
+      <button class="cat-pill active" data-cat="All">All</button>
+      <button class="cat-pill" data-cat="Privacy">Privacy</button>
+      <button class="cat-pill" data-cat="Appearance">Appearance</button>
+      <button class="cat-pill" data-cat="Media">Media</button>
+      <button class="cat-pill" data-cat="Security">Security</button>
+      <button class="cat-pill" data-cat="Productivity">Productivity</button>
+    </div>
+  </div>
+
+  <div id="store-view">
+    <div class="sec-title" style="margin-top:4px;">Featured Sequoia Extensions</div>
+    <div class="grid" id="store-grid"></div>
+    <div class="sec-title">Curated Web Extensions</div>
+    <div class="grid" id="rec-grid"></div>
+  </div>
+
+  <div id="installed-view" style="display:none;">
+    <div class="sec-title" style="margin-top:4px;">Built-in Extensions</div>
+    <div class="grid" id="builtin-grid"></div>
+    <div class="sec-title">Installed Unpacked Extensions</div>
+    <div id="unpacked-area"></div>
+  </div>
+</div>
+<script>
+  const send = (p) => {{ try {{ window.ipc && window.ipc.postMessage(JSON.stringify(p)); }} catch (_) {{}} }};
+  let st = {state_json};
+  let q = '', view = 'store', activeCat = 'All';
+  const esc = (s) => String(s || '').replace(/[&<>"']/g, c => ({{ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }}[c]));
+
+  const DEFAULT_CURATED = [
+    {{ name: 'uBlock Origin', desc: 'Official wide-spectrum ad & tracker blocker.', url: 'https://github.com/gorhill/uBlock/releases', cat: 'Privacy' }},
+    {{ name: 'SponsorBlock', desc: 'Skip sponsored segments in YouTube videos automatically.', url: 'https://sponsor.ajay.app/', cat: 'Media' }},
+    {{ name: 'Dark Reader', desc: 'Customizable dark theme for every website.', url: 'https://darkreader.org/', cat: 'Appearance' }},
+    {{ name: 'Bitwarden', desc: 'Open-source encrypted password manager vault.', url: 'https://vault.bitwarden.com/', cat: 'Security' }},
+    {{ name: 'Proton Pass', desc: 'Private, end-to-end encrypted passwords & aliases.', url: 'https://pass.proton.me/', cat: 'Security' }},
+    {{ name: 'JSON Formatter', desc: 'Readable, collapsible JSON viewer for developers.', url: 'https://github.com/callumlocke/json-formatter', cat: 'Productivity' }},
+  ];
+
+  function applyExtAccent() {{
+    const root = document.documentElement.style;
+    if (st.accent_mode === 'off') {{
+      root.setProperty('--accent', '#e5e9f2');
+      root.setProperty('--accent-soft', 'rgba(255,255,255,0.12)');
+      root.setProperty('--accent-border', 'rgba(255,255,255,0.34)');
+      root.setProperty('--accent-text', '#0c0e13');
+      return;
+    }}
+    const hex = st.accent_mode === 'custom' ? (st.accent_color || '#3b82f6') : (st.wallpaper_accent_color || '#3b82f6');
+    const clean = hex.replace('#', '');
+    const n = clean.length === 6 ? parseInt(clean, 16) : 0x3b82f6;
+    const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    const lum = (0.2126*r + 0.7152*g + 0.0722*b) / 255;
+    root.setProperty('--accent', hex);
+    root.setProperty('--accent-soft', `rgba(${{r}},${{g}},${{b}},0.22)`);
+    root.setProperty('--accent-border', `rgba(${{r}},${{g}},${{b}},0.60)`);
+    root.setProperty('--accent-text', lum > 0.62 ? '#0c0e13' : '#ffffff');
+  }}
+
+  function render() {{
+    applyExtAccent();
+    const match = (s, cat) => (!q || String(s || '').toLowerCase().includes(q)) && (activeCat === 'All' || !cat || cat === activeCat);
+    const ab = st.adblock || {{ enabled: true, total_blocked: 0, builtin_count: 200 }};
+    const dl = st.downloader || {{ yt_dlp_ready: false, ffmpeg_ready: false, installing_tools: false, install_status: '', items: [] }};
+
+    document.getElementById('store-view').style.display = view === 'store' ? 'block' : 'none';
+    document.getElementById('installed-view').style.display = view === 'installed' ? 'block' : 'none';
+    document.getElementById('cat-bar').style.display = view === 'store' ? 'flex' : 'none';
+    document.querySelectorAll('.view-tab').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+    document.querySelectorAll('.cat-pill').forEach(b => b.classList.toggle('active', b.dataset.cat === activeCat));
+
+    const storeGrid = document.getElementById('store-grid');
+    storeGrid.innerHTML = '';
+    const storeBuiltins = [
+      {{ name: 'uBlock Shield', cat: 'Privacy', desc: `${{ab.builtin_count}}+ ad & tracker rules, cosmetic hiding, YouTube ad skip, and DRM-safe playback.`, tone: 'green', on: !!ab.enabled, toggle: () => send({{ type: 'set_adblock_enabled', enabled: !ab.enabled }}), cfg: 'adblock' }},
+      {{ name: 'Sequoia Dark', cat: 'Appearance', desc: 'Smart color-preserving dark mode that leaves photos, logos, and brand colors pure.', tone: 'blue', on: !!st.dark_mode_sites, toggle: () => send({{ type: 'set_dark_mode_sites', enabled: !st.dark_mode_sites }}), cfg: 'extensions' }},
+      {{ name: 'YouTube 4K Downloader', cat: 'Media', desc: 'Download any YouTube video or song in highest quality directly to Downloads\\\\Sequoia.', tone: 'red', on: !!(dl.yt_dlp_ready && dl.ffmpeg_ready), toggle: () => send({{ type: 'install_dl_tools' }}), cfg: 'extensions' }},
+      {{ name: 'DRM Playback Engine', cat: 'Media', desc: 'Hardware PlayReady & Widevine playback ready for Netflix, Udemy, Prime Video, and Spotify.', tone: 'emerald', on: true, locked: true }},
+    ];
+    for (const item of storeBuiltins) {{
+      if (!match(item.name + ' ' + item.desc, item.cat)) continue;
+      const c = document.createElement('div'); c.className = 'card';
+      c.innerHTML = `<div class="card-top"><div class="ext-icon ${{item.tone}}">${{item.name.charAt(0)}}</div><div class="card-meta"><div class="card-title">${{esc(item.name)}} <span class="ver">${{item.cat}}</span></div><div class="card-desc">${{esc(item.desc)}}</div></div></div><div class="card-foot"><span class="badge ${{item.on ? 'emerald' : ''}}">${{item.on ? 'Active' : 'Off'}}</span><div style="display:flex;gap:7px;">${{item.cfg ? '<button class="btn" style="height:30px;padding:0 11px;font-size:11.6px;" data-cfg="1">Options</button>' : ''}}${{item.locked ? '' : `<button class="btn ${{item.on ? '' : 'btn-emerald'}}" style="height:30px;padding:0 12px;font-size:11.6px;" data-act="1">${{item.name === 'YouTube 4K Downloader' ? (item.on ? 'Ready' : 'Setup') : (item.on ? 'Disable' : 'Enable')}}</button>`}}</div></div>`;
+      const cfgB = c.querySelector('[data-cfg]'); if (cfgB) cfgB.addEventListener('click', () => send({{ type: 'toggle_panel', panel: item.cfg }}));
+      const actB = c.querySelector('[data-act]'); if (actB) actB.addEventListener('click', item.toggle);
+      storeGrid.appendChild(c);
+    }}
+
+    const builtin = document.getElementById('builtin-grid');
+    builtin.innerHTML = '';
+
+    if (match('ublock shield adblock privacy', null)) {{
+      const c = document.createElement('div'); c.className = 'card';
+      c.innerHTML = `<div class="card-top"><div class="ext-icon green"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div><div class="card-meta"><div class="card-title">uBlock Shield <span class="ver">Built-in</span></div><div class="card-desc">${{ab.builtin_count}}+ ad &amp; tracker filters, cosmetic hiding, and YouTube ad skip. DRM-safe for Netflix &amp; Udemy.</div></div></div><div class="card-foot"><span class="badge green">${{ab.total_blocked}} blocked</span><div style="display:flex;gap:8px;align-items:center;"><button class="btn" style="height:30px;padding:0 11px;font-size:11.6px;" id="cfg-ublock">Configure</button><button class="switch ${{ab.enabled ? 'on' : ''}}" id="sw-ublock"></button></div></div>`;
+      c.querySelector('#cfg-ublock').addEventListener('click', () => send({{ type: 'toggle_panel', panel: 'adblock' }}));
+      c.querySelector('#sw-ublock').addEventListener('click', () => send({{ type: 'set_adblock_enabled', enabled: !ab.enabled }}));
+      builtin.appendChild(c);
+    }}
+
+    if (match('sequoia dark mode theme color', null)) {{
+      const c = document.createElement('div'); c.className = 'card';
+      c.innerHTML = `<div class="card-top"><div class="ext-icon blue"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></div><div class="card-meta"><div class="card-title">Sequoia Dark <span class="ver">v1.0 · Built-in &amp; MV3</span></div><div class="card-desc">Smart color-preserving dark mode — keeps photos, videos, logos, and brand colors pure. Also packaged for Chrome, Edge, Brave &amp; Arc!</div></div></div><div class="card-foot"><span class="badge emerald">${{st.dark_mode_sites ? 'Active' : 'Paused'}}</span><div style="display:flex;gap:8px;align-items:center;"><button class="btn" style="height:30px;padding:0 11px;font-size:11.6px;" id="cfg-dark">Configure</button><button class="switch accent ${{st.dark_mode_sites ? 'on' : ''}}" id="sw-dark"></button></div></div>`;
+      c.querySelector('#cfg-dark').addEventListener('click', () => send({{ type: 'toggle_panel', panel: 'extensions' }}));
+      c.querySelector('#sw-dark').addEventListener('click', () => send({{ type: 'set_dark_mode_sites', enabled: !st.dark_mode_sites }}));
+      builtin.appendChild(c);
+    }}
+
+    if (match('drm netflix udemy widevine playready', null)) {{
+      const c = document.createElement('div'); c.className = 'card';
+      c.innerHTML = `<div class="card-top"><div class="ext-icon emerald"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div><div class="card-meta"><div class="card-title">DRM Playback Engine <span class="ver">Built-in</span></div><div class="card-desc">Hardware-accelerated PlayReady &amp; Widevine playback for Netflix, Udemy, Prime Video, and Spotify.</div></div></div><div class="card-foot"><span class="badge emerald">Active</span><span class="ver">HEVC Ready</span></div>`;
+      builtin.appendChild(c);
+    }}
+
+    if (match('youtube downloader video song mp3 4k', null)) {{
+      const c = document.createElement('div'); c.className = 'card card-wide';
+      c.innerHTML = `<div class="card-top"><div class="ext-icon red"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg></div><div class="card-meta"><div class="card-title">YouTube Highest Quality Downloader <span class="ver">Built-in</span></div><div class="card-desc">${{dl.yt_dlp_ready ? (dl.ffmpeg_ready ? 'Ready for 4K MP4 videos and best-quality MP3 songs (saved to Downloads\\Sequoia).' : 'yt-dlp found — install ffmpeg to merge 4K video / MP3 audio.') : 'One-click install yt-dlp & ffmpeg to download any YouTube video or song in highest quality.'}}</div></div><button class="btn" id="open-dl">Open Downloads</button></div>
+        ${{!dl.yt_dlp_ready || !dl.ffmpeg_ready ? `<button class="btn btn-blue" id="inst-dl" ${{dl.installing_tools ? 'disabled' : ''}}>${{dl.installing_tools ? 'Installing yt-dlp & ffmpeg...' : 'Install yt-dlp & ffmpeg (1-Click)'}}</button>` : ''}}
+        ${{dl.install_status ? `<div class="ver">${{esc(dl.install_status)}}</div>` : ''}}
+        <div class="dl-row"><input class="dl-input" id="yt-url" placeholder="Paste any YouTube / YouTube Music URL..." /><button class="btn btn-blue" id="go-vid">↓ Best Video</button><button class="btn btn-green" id="go-aud">♪ Best Song</button></div>
+        <div id="dl-list"></div>`;
+      c.querySelector('#open-dl').addEventListener('click', () => send({{ type: 'open_downloads_dir' }}));
+      const ib = c.querySelector('#inst-dl'); if (ib) ib.addEventListener('click', () => send({{ type: 'install_dl_tools' }}));
+      const inp = c.querySelector('#yt-url');
+      c.querySelector('#go-vid').addEventListener('click', () => {{ if (inp.value.trim()) send({{ type: 'download_media', url: inp.value.trim(), mode: 'video' }}); }});
+      c.querySelector('#go-aud').addEventListener('click', () => {{ if (inp.value.trim()) send({{ type: 'download_media', url: inp.value.trim(), mode: 'audio' }}); }});
+      if (dl.items && dl.items.length) {{
+        c.querySelector('#dl-list').innerHTML = dl.items.slice(0, 4).map(it => `<div style="margin-top:8px;"><div style="display:flex;justify-content:space-between;font-size:11.6px;"><span>${{it.mode === 'audio' ? '♪ Song' : '▶ Video'}}</span><span>${{it.done ? (it.failed ? 'Failed' : 'Done') : Math.round(it.progress) + '%'}}</span></div><div class="dl-bar"><div class="dl-fill" style="width:${{it.progress}}%"></div></div><div class="ver">${{esc(it.status)}}</div></div>`).join('');
+      }}
+      builtin.appendChild(c);
+    }}
+
+    const area = document.getElementById('unpacked-area');
+    const exts = (st.extensions || []).filter(e => match(e.name + ' ' + e.description + ' ' + e.folder, null));
+    if (!exts.length) {{
+      area.innerHTML = `<div class="empty">No unpacked Chrome / Edge extensions loaded yet.<br/>Drop any unpacked extension folder (containing <code>manifest.json</code>) into the folder below and restart Sequoia.</div><div class="path-box" style="margin-top:10px;">${{esc(st.extensions_dir || '')}}</div>`;
+    }} else {{
+      const g = document.createElement('div'); g.className = 'grid';
+      for (const e of exts) {{
+        const c = document.createElement('div'); c.className = 'card';
+        c.innerHTML = `<div class="card-top"><div class="ext-icon">${{esc((e.name || 'E').charAt(0).toUpperCase())}}</div><div class="card-meta"><div class="card-title">${{esc(e.name)}} <span class="ver">v${{esc(e.version || '1.0')}}</span></div><div class="card-desc">${{esc(e.description || 'Unpacked Chrome/Edge extension.')}}</div></div></div><div class="card-foot"><span class="badge emerald">Loaded</span><span class="ver">${{esc(e.folder)}}</span></div>`;
+        g.appendChild(c);
+      }}
+      area.innerHTML = ''; area.appendChild(g);
+      const p = document.createElement('div'); p.className = 'path-box'; p.style.marginTop = '10px'; p.textContent = st.extensions_dir || ''; area.appendChild(p);
+    }}
+
+    const catalog = (st.store_catalog && st.store_catalog.length) ? st.store_catalog : DEFAULT_CURATED;
+    const rec = document.getElementById('rec-grid');
+    rec.innerHTML = '';
+    for (const r of catalog.filter(x => match(x.name + ' ' + x.desc, x.cat || x.tag))) {{
+      const c = document.createElement('div'); c.className = 'card';
+      c.innerHTML = `<div class="card-top"><div class="ext-icon">${{esc((r.name || 'E').charAt(0))}}</div><div class="card-meta"><div class="card-title">${{esc(r.name)}}</div><div class="card-desc">${{esc(r.desc)}}</div></div></div><div class="card-foot"><span class="badge">${{esc(r.cat || r.tag || 'Extension')}}</span><button class="btn" style="height:30px;padding:0 12px;font-size:11.6px;">Get ↗</button></div>`;
+      c.querySelector('button').addEventListener('click', () => send({{ type: 'open_url_new_tab', url: r.url }}));
+      rec.appendChild(c);
+    }}
+  }}
+
+  document.querySelectorAll('.view-tab').forEach(b => b.addEventListener('click', () => {{ view = b.dataset.view; render(); }}));
+  document.querySelectorAll('.cat-pill').forEach(b => b.addEventListener('click', () => {{ activeCat = b.dataset.cat; render(); }}));
+  document.getElementById('ext-search').addEventListener('input', (e) => {{ q = e.target.value.trim().toLowerCase(); render(); }});
+  document.getElementById('refresh-btn').addEventListener('click', () => send({{ type: 'refresh_extensions' }}));
+  document.getElementById('load-unpacked-btn').addEventListener('click', () => send({{ type: 'open_extensions_dir' }}));
+  window.__EXT_PAGE_SYNC__ = (next) => {{ st = next; render(); }};
+  render();
+</script>
+</body>
+</html>
+"####
+    )
+}
+
+pub const CONTENT_INIT_SCRIPT: &str = r####"
+(function() {
+  if (window.__SEQUOIA_SHORTCUTS__) return;
+  window.__SEQUOIA_SHORTCUTS__ = true;
+  const send = (p) => { try { window.ipc && window.ipc.postMessage(JSON.stringify(p)); } catch (_) {} };
+  window.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
+    const edge = 6;
+    const nearW = e.clientX <= edge;
+    const nearE = e.clientX >= window.innerWidth - edge;
+    const nearN = e.clientY <= edge;
+    const nearS = e.clientY >= window.innerHeight - edge;
+    let dir = '';
+    if (nearN && nearW) dir = 'NorthWest';
+    else if (nearN && nearE) dir = 'NorthEast';
+    else if (nearS && nearW) dir = 'SouthWest';
+    else if (nearS && nearE) dir = 'SouthEast';
+    else if (nearE) dir = 'East';
+    else if (nearW) dir = 'West';
+    else if (nearS) dir = 'South';
+    else if (nearN) dir = 'North';
+    if (dir) { send({ type: 'resize_window', dir }); }
+  }, true);
+  window.addEventListener('keydown', (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    const key = (e.key || '').toLowerCase();
+    if (mod && key === 't') { e.preventDefault(); send({ type: 'new_tab' }); }
+    else if (mod && key === 'w') { e.preventDefault(); send({ type: 'close_active_tab' }); }
+    else if (mod && key === 'l') { e.preventDefault(); send({ type: 'focus_address' }); }
+    else if (mod && e.key === '\\') { e.preventDefault(); send({ type: 'toggle_sidebar' }); }
+    else if ((mod && key === 'r') || e.key === 'F5') { e.preventDefault(); send({ type: 'reload' }); }
+    else if (mod && key === 'd') { e.preventDefault(); send({ type: 'toggle_bookmark' }); }
+    else if (mod && key === 'b') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'bookmarks' }); }
+    else if (mod && key === 'h') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'history' }); }
+    else if (mod && e.shiftKey && key === 'a') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'adblock' }); }
+    else if (mod && e.key === 'Tab') { e.preventDefault(); send({ type: 'cycle_tab', forward: !e.shiftKey }); }
+    else if (mod && e.key >= '1' && e.key <= '9') { e.preventDefault(); send({ type: 'switch_tab_index', index: Number(e.key) - 1 }); }
+    else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); send({ type: 'go_back' }); }
+    else if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); send({ type: 'go_forward' }); }
+    else if (e.key === 'Escape') { send({ type: 'close_panel' }); }
+  }, true);
+})();
+"####;

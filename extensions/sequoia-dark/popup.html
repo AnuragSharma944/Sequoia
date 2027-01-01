@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Sequoia Dark</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body {
+    width: 280px; background: #12151c; color: #f3f5fa; padding: 14px;
+    font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    font-size: 13px; -webkit-font-smoothing: antialiased;
+  }
+  .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .brand { display: flex; align-items: center; gap: 9px; }
+  .orb {
+    width: 30px; height: 30px; border-radius: 9px;
+    background: linear-gradient(135deg, #143027, #0b1018);
+    border: 1px solid rgba(110,231,183,0.35);
+    display: grid; place-items: center;
+  }
+  h1 { font-size: 14px; font-weight: 700; }
+  p { font-size: 11px; color: #8c95ab; }
+  .card { background: #1a1e28; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 11px 12px; margin-bottom: 9px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .switch { position: relative; width: 42px; height: 23px; border-radius: 99px; border: 0; background: #2c3242; cursor: pointer; transition: background 160ms ease; }
+  .switch.on { background: #10b981; }
+  .switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 17px; height: 17px; border-radius: 50%; background: #fff; transition: transform 180ms ease; }
+  .switch.on::after { transform: translateX(19px); }
+  .site-btn {
+    width: 100%; border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; padding: 8px 10px;
+    background: #232836; color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;
+    margin-bottom: 9px;
+  }
+  .site-btn:hover { background: #2b3244; }
+  .slider-top { display: flex; justify-content: space-between; font-size: 11.2px; color: #8c95ab; margin: 7px 0 5px; }
+  .slider-top strong { color: #f3f5fa; }
+  input[type="range"] { -webkit-appearance: none; width: 100%; height: 5px; border-radius: 99px; background: #0c0e13; outline: 0; }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 15px; height: 15px; border-radius: 50%; background: #fff; border: 2px solid #10b981; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <div class="brand">
+      <div class="orb">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+          <polygon points="12,3 6,11 18,11" fill="#86efac"/>
+          <polygon points="12,7 4.5,16 19.5,16" fill="#34d399"/>
+          <polygon points="12,11 3.5,20 20.5,20" fill="#10b981"/>
+        </svg>
+      </div>
+      <div><h1>Sequoia Dark</h1><p>Color-preserving mode</p></div>
+    </div>
+    <button class="switch on" id="toggle-all"></button>
+  </div>
+
+  <button class="site-btn" id="toggle-site">Pause on this site</button>
+
+  <div class="card">
+    <div class="slider-top"><span>Brightness</span><strong id="b-val">100%</strong></div>
+    <input type="range" id="brightness" min="70" max="115" value="100" />
+    <div class="slider-top"><span>Contrast</span><strong id="c-val">100%</strong></div>
+    <input type="range" id="contrast" min="85" max="125" value="100" />
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
