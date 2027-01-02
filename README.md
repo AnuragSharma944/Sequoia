@@ -32,7 +32,7 @@ Collapsible sidebar, floating search pill, built-in ad shield, and zero clutter.
 
 <br/><br/>
 
-<img src=".github/assets/hero-wallpaper.jpg" alt="Sequoia New Tab Aesthetic" width="100%" />
+<img src=".github/assets/shot-home.jpg" alt="Sequoia Home" width="100%" />
 
 <br/>
 
