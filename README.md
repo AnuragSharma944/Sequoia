@@ -1,51 +1,196 @@
+<div align="center">
+
+<br/>
+
+<img src=".github/assets/sequoia-icon.png" alt="Sequoia" width="96" height="96" />
+
 # Sequoia
 
-A fast, minimalist dark-mode desktop web browser built in **Rust** using [`wry`](https://github.com/tauri-apps/wry) + [`tao`](https://github.com/tauri-apps/tao) (Microsoft WebView2 on Windows 11).
+### Built for speed. Designed to disappear.
 
-## Download (Windows 10/11 x64)
-- **[Download Sequoia Installer (Sequoia-Setup-v0.2.0.exe)](https://github.com/AnuragSharma944/Sequoia/raw/main/releases/Sequoia-Setup-v0.2.0.exe)** — Recommended! Installs Sequoia, creates Desktop & Start Menu shortcuts, and includes a clean uninstaller (no admin required).
-- **[Download Portable ZIP (Sequoia-v0.2.0-windows-x64.zip)](https://github.com/AnuragSharma944/Sequoia/raw/main/releases/Sequoia-v0.2.0-windows-x64.zip)** — Unzip and run `Sequoia.exe` directly without installing.
-- Includes standalone Chrome/Edge/Brave MV3 folders: `SequoiaDark-Extension/` and `VolumeBooster-Extension/`.
-- *Note: Requires Microsoft Edge WebView2 Runtime (pre-installed on Windows 11). If Windows SmartScreen warns on an unsigned app, click **More info → Run anyway**.*
+A fast, minimalist desktop browser built in **Rust** for Windows.<br/>
+Collapsible sidebar, floating search pill, built-in ad shield, and zero clutter.<br/>
+<sub><em>Crafted to stay out of your way so the web takes center stage.</em></sub>
 
-## Features (v0.2.0)
-- **Zen-style Collapsible Sidebar**: Resizable (`180–420px`), dockable left or right, auto edge-hover peek, and zero clutter.
-- **Floating Search Pill & Controls**: Hover near top-center to reveal with smooth cascading in/out animations. Hover shows the pill; click focuses with centered input, live suggestions with `×` remove, and zero hover popups.
-- **Full Theme Color Engine**: Pick any theme color (or preset) to dynamically recolor the entire browser background, sidebar, menus, Settings, Store, and accents live.
-- **First-Time Welcome Setup (`sequoia://welcome`)**: 3-step onboarding for new users to configure Theme Color, Sidebar side, Search Engine, Clock format, and built-in extensions.
-- **Sequoia Volume Booster**: Studio-quality audio boost up to 600% with soft-knee `DynamicsCompressorNode` peak limiter so audio stays clear without clipping (`extensions/sequoia-volume-booster`, also works as a standalone MV3 extension).
-- **Sequoia Dark Mode**: Smart color-preserving dark mode engine (`extensions/sequoia-dark`) with Dark Reader-style CSS rule rewriting, cool slate-dark map canvas support (Google Maps & others), per-site pause, and brightness/contrast controls. Also works as a standalone Manifest V3 extension in Chrome/Edge/Brave.
-- **Anti-Aliased Native Windows 11 Shell**: Transparent DWM overlay chrome, Apple-style generous rounded corners when unmaximized (square when maximized), zero top black bar, draggable empty areas with `grab`/`grabbing` cursors, and outer-edge resize pointer cursors (`nwse`/`nesw`/`ew`/`ns-resize`).
-- **Built-in Ad & Tracker Blocker**: WebView2 network-level request blocking with per-tab counter, site allowlist, custom block rules, and DRM-friendly domain protection.
-- **Extensions & Store (`sequoia://extensions`)**: Built-in toggles, Store & Installed tabs, and unpacked Chrome/Edge MV3 extension loader.
-- **Local Storage**: All data stays local at `%APPDATA%\Sequoia\data.json` (downloads go to `Downloads\Sequoia`).
+<br/>
 
-## Run
-```powershell
-cargo run
-```
+<a href="https://github.com/AnuragSharma944/Sequoia/releases/latest">
+  <img src=".github/assets/download-windows.svg" alt="Download for Windows" height="44" />
+</a>
 
-## Release Build
-```powershell
-cargo build --release
-```
+<br/><br/>
 
-## Tests
-```powershell
-cargo test
-```
+<sub>
+  <a href="https://sequoia-website-seven.vercel.app">Website</a> &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="https://github.com/AnuragSharma944/Sequoia/releases/latest">Latest Release</a> &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="#features">Features</a> &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="#protection">Protection</a> &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="#shortcuts">Shortcuts</a> &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="#specifications">Specifications</a> &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="https://sequoia-website-seven.vercel.app/privacy">Privacy</a>
+</sub>
+
+<br/><br/>
+
+<img src=".github/assets/hero-wallpaper.jpg" alt="Sequoia New Tab Aesthetic" width="100%" />
+
+<br/>
+
+<sub>
+  Windows 10 / 11 (x64) &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="https://github.com/AnuragSharma944/Sequoia/releases/latest">
+    <img src="https://img.shields.io/github/v/release/AnuragSharma944/Sequoia?label=&color=0a84ff&labelColor=0a1728&style=flat-square" alt="Release" align="center" />
+  </a> &nbsp;&nbsp;·&nbsp;&nbsp;
+  ~37 MB idle RAM &nbsp;&nbsp;·&nbsp;&nbsp;
+  Zero telemetry
+</sub>
+
+</div>
+
+<br/>
+<p align="center"><img src=".github/assets/divider.svg" alt="" width="100%" /></p>
+<br/>
+
+<div align="center">
+
+## Designed to disappear.
+
+Auto-hiding chrome, a resizable left/right sidebar, and a floating rounded search pill.<br/>
+Every animation answers your cursor — nothing steals focus from the page.
+
+</div>
+
+<br/>
+
+<a id="features"></a>
+
+### Collapsible Focus Sidebar
+
+Keep your tabs calm and vertical. Resize freely between `180–420px`, dock to the **left or right**, reorder tabs with drag-and-drop, or collapse it completely with edge-hover peek.
+
+### Floating Search Pill & Smart Suggestions
+
+Hover near the top center to reveal separate circular navigation controls and the centered address pill. Local history is aggregated by website frequency so typing `you` puts **`youtube.com`** right at the top in `0 ms` — ahead of individual page links. Optionally pin the top bar permanently when you want chrome always visible.
+
+### Themes, Custom Wallpaper & Color-Safe Dark Mode
+
+Pick from **Obsidian**, **Sapphire**, **Pine**, **Plum**, **Rose**, **Amber**, or **Ocean** — Sequoia dynamically tints its surfaces, controls, and default wallpaper to match. Or drop in any custom photo for your New Tab, and toggle **Dark Mode on Websites** (including maps) with tunable brightness and contrast.
+
+### Fullscreen Hover Exit
+
+During fullscreen YouTube videos, movies, or embedded players, move your cursor to the top center to reveal a clean native floating **`×`** Exit button — no hunting for keyboard shortcuts.
+
+<br/>
+<p align="center"><img src=".github/assets/divider.svg" alt="" width="100%" /></p>
+<br/>
+
+<a id="protection"></a>
+
+<div align="center">
+
+## Private by architecture.
+
+Your history, bookmarks, downloads, and settings stay strictly on your PC.
+
+</div>
+
+<br/>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Sequoia Shield</strong><br/><br/>
+      Built-in ad and tracker blocking powered by Rust rules and live community blocklists, with strict popunder/redirect trap protection, per-site allowlisting, media ad stripping, and DRM-friendly playback for Netflix, Udemy, and Prime Video.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Downloads Hub &amp; Universal Downloader</strong><br/><br/>
+      Native Windows Save As dialog for file downloads, an Apple-style floating Downloads popover, and a dedicated Downloads page (<code>Ctrl+J</code>) with live progress, speed, and ETA. Right-click any video, audio stream, or carousel image to save it at peak quality.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Sequoia Store &amp; Extensions</strong><br/><br/>
+      One-click installs for <strong>uBlock Origin Lite</strong>, <strong>Proton Pass</strong>, <strong>Bitwarden</strong>, <strong>Sequoia Dark</strong>, and <strong>Volume Booster</strong> — plus unpacked Chromium extension loading and standalone MV3 folders.
+    </td>
+    <td width="50%" valign="top">
+      <strong>One-Click Migration &amp; Auto-Updates</strong><br/><br/>
+      Bring bookmarks and history over from Chrome, Brave, Firefox, Zen, Edge, or Arc. Built-in update checker monitors official GitHub Releases and notifies you quietly inside Settings.
+    </td>
+  </tr>
+</table>
+
+<br/>
+<p align="center"><img src=".github/assets/divider.svg" alt="" width="100%" /></p>
+<br/>
+
+## Getting Started
+
+1. Download **`Sequoia-Setup-v0.4.0.exe`** (or the portable **`Sequoia-v0.4.0-windows-x64.zip`**) from [Releases](https://github.com/AnuragSharma944/Sequoia/releases/latest).
+2. Run the installer — creates Start Menu & Desktop shortcuts with no admin required.
+3. Complete the quick first-run setup to choose your theme, sidebar side, search engine, and clock format.
+
+> <sub>Requires Microsoft Edge WebView2 Runtime (pre-installed on Windows 11). If Windows SmartScreen warns on an unsigned build, click **More info → Run anyway**.</sub>
+
+<br/>
+
+<a id="shortcuts"></a>
 
 ## Keyboard Shortcuts
+
 | Shortcut | Action |
-|---|---|
+| :--- | :--- |
 | `Ctrl + \` | Show / hide sidebar |
-| `Ctrl + L` | Show & focus search bar |
-| `Ctrl + T` / `Ctrl + W` | New / Close tab |
+| `Ctrl + L` | Show & focus search pill |
+| `Ctrl + T` / `Ctrl + W` | New tab / Close tab |
 | `Ctrl + R` / `F5` | Reload page |
 | `Ctrl + D` | Toggle bookmark |
 | `Ctrl + B` / `Ctrl + H` | Open Bookmarks / History |
-| `Ctrl + Shift + A` | Open uBlock Shield |
+| `Ctrl + J` | Open Downloads page |
+| `Ctrl + Shift + A` | Open Sequoia Shield |
 | `Ctrl + Tab` / `Ctrl + Shift + Tab` | Cycle tabs |
 | `Ctrl + 1..9` | Jump to tab |
 | `Alt + Left` / `Alt + Right` | Back / Forward |
-| `Esc` | Close modal / hide search bar |
+| `Esc` | Close modal / exit fullscreen |
+
+<br/>
+<p align="center"><img src=".github/assets/divider.svg" alt="" width="100%" /></p>
+<br/>
+
+<a id="specifications"></a>
+
+## Specifications
+
+| | |
+| :--- | :--- |
+| **Runtime** | Rust (Edition 2024) · [`wry`](https://github.com/tauri-apps/wry) `0.58` · [`tao`](https://github.com/tauri-apps/tao) `0.38` · WebView2 |
+| **Release Profile** | `opt-level = 3` · Full LTO · Single codegen unit · Stripped binary |
+| **Protection** | Sequoia Shield · Live blocklists · Redirect & popup trap blocker |
+| **Security** | Origin-locked IPC · Sanitized extension slugs · Trusted updater URL allowlist |
+| **Extensions** | Sequoia Store · CRX2/CRX3 unpacker · Built-in Dark Mode & Volume Booster |
+| **Local Storage** | `%APPDATA%\Sequoia\` · Downloads default to `Downloads\Sequoia` |
+| **Build from Source** | `cargo run` · `cargo test` · `cargo build --release` |
+| **Platform** | Windows 10 / 11 (x64) |
+
+<br/>
+
+<div align="center">
+
+<p><img src=".github/assets/divider.svg" alt="" width="100%" /></p>
+
+<sub>
+  <a href="https://sequoia-website-seven.vercel.app">Website</a> &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="https://github.com/AnuragSharma944/Sequoia/releases/latest">Releases</a> &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="https://sequoia-website-seven.vercel.app/privacy">Privacy Policy</a> &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="https://github.com/AnuragSharma944/Sequoia/issues">Issues</a>
+</sub>
+
+<br/><br/>
+
+<sub>
+  Built with zero telemetry and local-first privacy.<br/>
+  Made by <a href="https://github.com/AnuragSharma944">Anurag Sharma</a>.
+</sub>
+
+<br/>
+
+</div>
