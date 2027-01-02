@@ -99,7 +99,7 @@ impl Updater {
                                 for a in assets {
                                     let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
                                     let dl = a.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("");
-                                    if name.ends_with(".exe") && !dl.is_empty() {
+                                    if name.ends_with(".exe") && is_trusted_release_url(dl) {
                                         installer_url = dl.to_string();
                                         break;
                                     }
@@ -149,10 +149,20 @@ impl Updater {
 
         let this = self.clone();
         thread::spawn(move || {
-            let dest = std::env::temp_dir().join(format!("Sequoia-Setup-v{version}.exe"));
+            if !is_trusted_release_url(&installer_url) {
+                if let Ok(mut g) = this.inner.lock() {
+                    g.downloading = false;
+                    g.download_status = "Blocked untrusted update URL.".to_string();
+                }
+                on_update();
+                return;
+            }
+            let safe_ver: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect();
+            let dest = std::env::temp_dir().join(format!("Sequoia-Setup-v{safe_ver}.exe"));
             let mut cmd = Command::new("curl.exe");
             cmd.args(["-fsSL", "-L", "-o"])
                 .arg(&dest)
+                .arg("--")
                 .arg(&installer_url);
             #[cfg(target_os = "windows")]
             {
@@ -183,6 +193,12 @@ impl Updater {
             }
         });
     }
+}
+
+fn is_trusted_release_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("https://github.com/anuragsharma944/sequoia/releases/download/")
+        || lower.starts_with("https://objects.githubusercontent.com/")
 }
 
 fn fetch_url_text(url: &str) -> Result<String, String> {

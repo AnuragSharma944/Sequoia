@@ -333,6 +333,7 @@ pub const SIDEBAR_HTML: &str = r####"<!DOCTYPE html>
     else if (mod && key === 'd') { e.preventDefault(); send({ type: 'toggle_bookmark' }); }
     else if (mod && key === 'b') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'bookmarks' }); }
     else if (mod && key === 'h') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'history' }); }
+    else if (mod && key === 'j') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'downloads' }); }
     else if (mod && e.shiftKey && key === 'a') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'adblock' }); }
     else if (mod && e.key === 'Tab') { e.preventDefault(); send({ type: 'cycle_tab', forward: !e.shiftKey }); }
     else if (mod && e.key >= '1' && e.key <= '9') { e.preventDefault(); send({ type: 'switch_tab_index', index: Number(e.key) - 1 }); }
@@ -643,7 +644,7 @@ pub const TOPBAR_HTML: &str = r####"<!DOCTYPE html>
         btn.style.animation = 'none';
       }
       const tag = recTag(item.kind);
-      const showDel = !(idx === 0 && (item.kind === 'search' || item.kind === 'url'));
+      const showDel = !(item.subtitle.startsWith('Search with ') || item.subtitle === 'Go to website');
       btn.innerHTML = `<span class="rec-icon">${recIconSvg(item.kind)}</span><span class="rec-main"><span class="rec-title"></span><span class="rec-sub"></span></span>${tag ? `<span class="rec-tag">${tag}</span>` : ''}${showDel ? '<button type="button" class="rec-del" title="Remove suggestion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>' : ''}`;
       btn.querySelector('.rec-title').textContent = item.title;
       btn.querySelector('.rec-sub').textContent = item.subtitle;
@@ -946,6 +947,7 @@ pub const MENU_HTML: &str = r####"<!DOCTYPE html>
     <button class="mitem" data-act="extensions_page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg><span>Sequoia Store</span></button>
     <button class="mitem" data-act="bookmarks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Bookmarks</span><span class="meta">Ctrl+B</span></button>
     <button class="mitem" data-act="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg><span>History</span><span class="meta">Ctrl+H</span></button>
+    <button class="mitem" data-act="downloads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Downloads</span><span class="meta">Ctrl+J</span></button>
     <div class="sep"></div>
     <button class="mitem" data-act="toggle_pin_chrome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg><span id="pin-label">Always Show Top Bar</span></button>
     <button class="mitem" data-act="toggle_sidebar_side"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg><span id="side-label">Move Sidebar to Right</span></button>
@@ -979,6 +981,338 @@ pub const MENU_HTML: &str = r####"<!DOCTYPE html>
     const ub = document.getElementById('upd-badge');
     if (ub) { ub.style.display = s.update_available ? 'inline-flex' : 'none'; ub.textContent = s.latest_version ? ('v' + s.latest_version) : 'New'; }
   };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') send({ type: 'close' }); });
+</script>
+</body>
+</html>
+"####;
+
+/// Floating top-center Exit Fullscreen button (native overlay window so it floats above YouTube, Netflix, DRM & iframe players!).
+pub const FS_EXIT_HTML: &str = r####"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent !important;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 16px;
+    box-sizing: border-box;
+  }
+  .fs-exit-btn {
+    width: 42px; height: 42px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(18, 21, 29, 0.86);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    color: #f5f7fb;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    opacity: 0;
+    transform: translateY(-18px) scale(0.84);
+    pointer-events: none;
+    transition:
+      opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 230ms cubic-bezier(0.22, 1, 0.36, 1),
+      background 140ms ease,
+      border-color 140ms ease;
+  }
+  body.open .fs-exit-btn {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    pointer-events: auto;
+  }
+  .fs-exit-btn:hover {
+    background: rgba(239, 68, 68, 0.90);
+    border-color: rgba(255, 255, 255, 0.36);
+    transform: translateY(0) scale(1.06);
+  }
+  .fs-exit-btn:active {
+    transform: translateY(0) scale(0.94);
+  }
+  body.reduced-motion .fs-exit-btn {
+    transition: none !important;
+  }
+</style>
+</head>
+<body>
+  <button type="button" class="fs-exit-btn" id="btn" title="Exit Fullscreen (Esc)" aria-label="Exit Fullscreen">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+  </button>
+<script>
+  const send = (obj) => window.ipc.postMessage(JSON.stringify(obj));
+  const btn = document.getElementById('btn');
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    document.body.classList.remove('open');
+    send({ type: 'exit' });
+  });
+  window.__FS_EXIT_SET_OPEN__ = (open) => {
+    document.body.classList.toggle('open', Boolean(open));
+  };
+  window.__FS_EXIT_REDUCED__ = (r) => {
+    document.body.classList.toggle('reduced-motion', Boolean(r));
+  };
+</script>
+</body>
+</html>
+"####;
+
+/// Apple-like Sequoia floating Downloads popover (replaces Edge's built-in popup while keeping Sequoia's theme!).
+pub const DOWNLOAD_POPUP_HTML: &str = r####"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  :root {
+    --surface: #12151d;
+    --card: rgba(255, 255, 255, 0.042);
+    --hover: rgba(255, 255, 255, 0.085);
+    --border: rgba(255, 255, 255, 0.13);
+    --text: #f5f7fb;
+    --text-2: #8e98ae;
+    --accent: #3b82f6;
+    --green: #34d399;
+    --red: #f87171;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @font-face { font-family: "Sequoia Emoji"; src: local("Segoe UI Emoji"); size-adjust: 120%; }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: transparent !important; color: var(--text);
+    font-family: "SF Pro Display", "SF Pro Text", "SF Pro Rounded", "Sequoia Emoji", "Segoe UI Emoji", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    font-size: 12.6px; -webkit-font-smoothing: antialiased;
+  }
+  .wrap { width: 100%; height: 100%; padding: 10px 20px 26px 20px; }
+  .pop {
+    width: 100%; max-height: 100%;
+    border-radius: 19px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.50), 0 4px 12px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    display: flex; flex-direction: column; overflow: hidden;
+    animation: dlIn 200ms var(--ease);
+  }
+  @keyframes dlIn {
+    from { opacity: 0; transform: translateY(-8px) scale(0.96); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 13px 13px 10px 16px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .head h3 { font-size: 14px; font-weight: 680; letter-spacing: -0.02em; }
+  .head-acts { display: flex; align-items: center; gap: 3px; }
+  .ibtn {
+    width: 28px; height: 28px; border: 0; border-radius: 999px;
+    background: transparent; color: var(--text-2);
+    display: grid; place-items: center; cursor: pointer;
+    transition: background 140ms var(--ease), color 140ms var(--ease), transform 120ms var(--ease);
+  }
+  .ibtn:hover { background: var(--hover); color: #fff; }
+  .ibtn:active { transform: scale(0.92); }
+  .ibtn svg { width: 14.5px; height: 14.5px; }
+
+  .list {
+    padding: 8px 10px;
+    display: flex; flex-direction: column; gap: 6px;
+    overflow-y: auto; max-height: 238px;
+  }
+  .list::-webkit-scrollbar { width: 4px; }
+  .list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 99px; }
+
+  .row {
+    display: flex; align-items: center; gap: 11px;
+    padding: 9px 10px; border-radius: 13px;
+    background: var(--card); border: 1px solid rgba(255,255,255,0.055);
+    transition: background 140ms var(--ease), border-color 140ms var(--ease);
+  }
+  .row:hover { background: var(--hover); border-color: rgba(255,255,255,0.10); }
+  .orb {
+    width: 34px; height: 34px; border-radius: 11px; flex-shrink: 0;
+    background: rgba(59, 130, 246, 0.16); color: #60a5fa;
+    display: grid; place-items: center;
+  }
+  .orb.done { background: rgba(52, 211, 153, 0.15); color: var(--green); }
+  .orb.fail { background: rgba(248, 113, 113, 0.14); color: var(--red); }
+  .orb svg { width: 16px; height: 16px; }
+
+  .meta { flex: 1; min-width: 0; }
+  .name {
+    font-size: 12.6px; font-weight: 600; letter-spacing: -0.01em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .sub {
+    margin-top: 2px; font-size: 11px; color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .sub.fail { color: var(--red); }
+  .bar {
+    width: 100%; height: 3.5px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.10); overflow: hidden; margin-top: 6px;
+  }
+  .fill {
+    height: 100%; border-radius: 999px;
+    background: var(--accent);
+    transition: width 220ms var(--ease);
+  }
+  .acts { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
+  .pill-open {
+    height: 24px; padding: 0 9px; border: 0; border-radius: 999px;
+    background: rgba(255,255,255,0.10); color: #fff;
+    font-size: 11px; font-weight: 600; cursor: pointer; font-family: inherit;
+    transition: background 130ms var(--ease);
+  }
+  .pill-open:hover { background: var(--accent); }
+  .xbtn {
+    width: 22px; height: 22px; border: 0; border-radius: 50%;
+    background: transparent; color: var(--text-2); font-size: 11px;
+    display: grid; place-items: center; cursor: pointer;
+    transition: background 130ms var(--ease), color 130ms var(--ease);
+  }
+  .xbtn:hover { background: rgba(248, 113, 113, 0.22); color: var(--red); }
+
+  .foot {
+    padding: 8px 10px 10px 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.065);
+  }
+  .all-btn {
+    width: 100%; height: 32px; border: 0; border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06); color: #eef2fa;
+    font-size: 12px; font-weight: 600; font-family: inherit; cursor: pointer;
+    transition: background 140ms var(--ease);
+  }
+  .all-btn:hover { background: rgba(255, 255, 255, 0.12); }
+  .empty { text-align: center; color: var(--text-2); padding: 26px 12px; font-size: 12.2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="pop">
+    <div class="head">
+      <h3>Downloads</h3>
+      <div class="head-acts">
+        <button class="ibtn" id="btn-dir" title="Open Downloads Folder">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
+        </button>
+        <button class="ibtn" id="btn-close" title="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="list" id="list"></div>
+    <div class="foot">
+      <button class="all-btn" id="btn-all">Show All Downloads</button>
+    </div>
+  </div>
+</div>
+<script>
+  const send = (p) => window.ipc.postMessage(JSON.stringify(p));
+  const listEl = document.getElementById('list');
+  const esc = (s) => String(s || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  const fmtBytes = (b) => {
+    const n = Number(b || 0);
+    if (!n || n <= 0) return '0 B';
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+    return (n / 1073741824).toFixed(2) + ' GB';
+  };
+  const fmtEta = (s) => {
+    if (s === null || s === undefined || isNaN(s) || s <= 0) return '';
+    const v = Math.round(Number(s));
+    if (v < 60) return v + 's left';
+    const m = Math.floor(v / 60);
+    if (m < 60) return `${m}m ${v % 60}s left`;
+    return `${Math.floor(m / 60)}h ${m % 60}m left`;
+  };
+  const kindSvg = (k) => k === 'video'
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>'
+    : (k === 'audio'
+        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>'
+        : (k === 'image'
+            ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>'
+            : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>'));
+
+  function applyTheme(hex, accent) {
+    const root = document.documentElement.style;
+    if (accent && accent.startsWith('#')) root.setProperty('--accent', accent);
+    else if (hex && hex.startsWith('#')) root.setProperty('--accent', hex);
+    else root.setProperty('--accent', '#3b82f6');
+    if (!hex || hex.length !== 7 || hex[0] !== '#') {
+      root.removeProperty('--surface'); root.removeProperty('--border');
+      return;
+    }
+    const n = parseInt(hex.slice(1), 16);
+    const r = ((n>>16)&255)/255, g = ((n>>8)&255)/255, b = (n&255)/255;
+    const max = Math.max(r,g,b), min = Math.min(r,g,b), d = max-min, l = (max+min)/2;
+    let h = 0, s = 0;
+    if (d > 0.0001) { s = d/(1-Math.abs(2*l-1)); h = max===r ? ((g-b)/d+(g<b?6:0))*60 : max===g ? ((b-r)/d+2)*60 : ((r-g)/d+4)*60; }
+    const ts = Math.round(Math.max(18, Math.min(44, s*46))), bs = Math.round(Math.max(24, Math.min(68, s*65)));
+    root.setProperty('--surface', `hsl(${Math.round(h)}, ${ts}%, 10%)`);
+    root.setProperty('--border', `hsla(${Math.round(h)}, ${bs}%, 72%, 0.22)`);
+  }
+
+  window.__DL_SYNC__ = (p) => {
+    applyTheme(p.theme_color || '', p.accent_color || '');
+    const items = (p.items || []).slice(0, 4);
+    if (!items.length) {
+      listEl.innerHTML = '<div class="empty">No recent downloads.</div>';
+      return;
+    }
+    listEl.innerHTML = items.map(it => {
+      if (!it.done) {
+        const sz = it.total_bytes > 0 ? `${fmtBytes(it.bytes_received)} of ${fmtBytes(it.total_bytes)}` : fmtBytes(it.bytes_received);
+        const spd = it.speed_bps > 0 ? `${fmtBytes(it.speed_bps)}/s` : '';
+        const eta = fmtEta(it.eta_secs);
+        const sub = [spd, sz, eta].filter(Boolean).join(' · ');
+        return `<div class="row">
+          <div class="orb">${kindSvg(it.kind)}</div>
+          <div class="meta">
+            <div class="name" title="${esc(it.file_name)}">${esc(it.file_name || 'Downloading...')}</div>
+            <div class="sub">${esc(sub || 'Starting...')}</div>
+            <div class="bar"><div class="fill" style="width:${Math.max(3, Math.min(100, it.progress || 0))}%"></div></div>
+          </div>
+          <div class="acts"><button class="xbtn" data-x="${it.id}" title="Cancel">✕</button></div>
+        </div>`;
+      }
+      const cls = it.failed ? 'fail' : 'done';
+      const sz = it.total_bytes > 0 ? fmtBytes(it.total_bytes) : (it.bytes_received > 0 ? fmtBytes(it.bytes_received) : '');
+      const sub = it.failed ? (it.status || 'Canceled') : (['Completed', sz].filter(Boolean).join(' · '));
+      return `<div class="row">
+        <div class="orb ${cls}">${kindSvg(it.kind)}</div>
+        <div class="meta">
+          <div class="name" title="${esc(it.file_name)}">${esc(it.file_name || it.status || 'File')}</div>
+          <div class="sub ${cls}">${esc(sub)}</div>
+        </div>
+        <div class="acts">
+          ${!it.failed && it.file_path ? `<button class="pill-open" data-open="${esc(it.file_path)}">Open</button>` : ''}
+          <button class="xbtn" data-x="${it.id}" title="Remove">✕</button>
+        </div>
+      </div>`;
+    }).join('');
+    listEl.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => send({ type: 'open_file', path: b.dataset.open })));
+    listEl.querySelectorAll('[data-x]').forEach(b => b.addEventListener('click', () => send({ type: 'cancel_or_remove', id: Number(b.dataset.x) })));
+  };
+
+  document.getElementById('btn-dir').addEventListener('click', () => send({ type: 'open_dir' }));
+  document.getElementById('btn-all').addEventListener('click', () => send({ type: 'open_all' }));
+  document.getElementById('btn-close').addEventListener('click', () => send({ type: 'close' }));
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') send({ type: 'close' }); });
 </script>
 </body>
@@ -1069,12 +1403,16 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
   .content::-webkit-scrollbar { width: 6px; }
   .content::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 99px; }
   .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
-  .settings-stack { display: flex; flex-direction: column; gap: 14px; max-width: 720px; }
-  .theme-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
-  .theme-pill { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 11px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.03); color: var(--text-2); font-size: 11.8px; font-weight: 550; cursor: pointer; transition: all 140ms var(--ease); }
+  .settings-stack { display: flex; flex-direction: column; gap: 14px; width: 100%; }
+  .theme-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .theme-pill { position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.09); background: rgba(255,255,255,0.03); color: var(--text-2); font-size: 11.8px; font-weight: 550; white-space: nowrap; cursor: pointer; transition: all 140ms var(--ease); }
   .theme-pill:hover { background: rgba(255,255,255,0.07); color: #fff; }
   .theme-pill.active { background: var(--accent-soft); border-color: var(--accent-border); color: #fff; font-weight: 600; }
-  .theme-dot { width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.28); }
+  .theme-dot { width: 13px; height: 13px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.28); }
+  .theme-dot.rainbow { background: conic-gradient(#ef4444, #f59e0b, #10b981, #06b6d4, #3b82f6, #8b5cf6, #ec4899, #ef4444); }
+  .swatch-pick { position: relative; width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.28); background: conic-gradient(#ef4444, #f59e0b, #10b981, #06b6d4, #3b82f6, #8b5cf6, #ec4899, #ef4444); cursor: pointer; overflow: hidden; flex-shrink: 0; transition: transform 140ms var(--ease); }
+  .swatch-pick:hover { transform: scale(1.1); }
+  .hidden-color-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
   .font-preview { margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.07); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .font-preview strong { font-size: 13.5px; font-weight: 650; letter-spacing: -0.02em; }
   .font-preview span { font-size: 17px; letter-spacing: 2px; }
@@ -1206,6 +1544,7 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
       <div style="height:1px;background:rgba(255,255,255,0.06);margin:6px 10px;"></div>
       <button class="nav-btn" data-panel="bookmarks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg><span>Bookmarks</span></button>
       <button class="nav-btn" data-panel="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg><span>History</span></button>
+      <button class="nav-btn" data-panel="downloads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Downloads</span><span class="nav-badge" id="nav-dl" style="display:none;background:rgba(59,130,246,0.22);color:#60a5fa;">0</span></button>
       <button class="nav-btn" data-panel="updates" style="margin-top:auto;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Updates</span><span class="nav-badge" id="nav-update" style="display:none;background:rgba(59,130,246,0.22);color:#60a5fa;">1</span></button>
     </aside>
 
@@ -1223,8 +1562,9 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
   const contentEl = document.getElementById('content');
   const titleEl = document.getElementById('page-title');
   const navShield = document.getElementById('nav-shield');
+  const navDl = document.getElementById('nav-dl');
   const navUpdate = document.getElementById('nav-update');
-  const TITLES = { settings: 'General', appearance: 'Appearance', home: 'Home Page', adblock: 'Sequoia Shield', extensions: 'Extensions', bookmarks: 'Bookmarks', history: 'History', updates: 'Updates' };
+  const TITLES = { settings: 'General', appearance: 'Appearance', home: 'Home Page', adblock: 'Sequoia Shield', extensions: 'Extensions', bookmarks: 'Bookmarks', history: 'History', downloads: 'Downloads', updates: 'Updates' };
   let state = null, searchQuery = '', newScColor = '#60a5fa';
 
   document.getElementById('close-btn').addEventListener('click', () => send({ type: 'close_panel' }));
@@ -1336,12 +1676,14 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
         <div class="path-box" style="margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(dl.output_dir || '')}">${esc(dl.output_dir || '')}</span><button class="btn" id="dl-reset-dir-btn" style="height:22px;padding:0 8px;font-size:10.4px;flex-shrink:0;">Default</button></div>
         ${!dl.yt_dlp_ready || !dl.ffmpeg_ready ? `<button class="btn btn-primary btn-full" id="dl-install-btn" ${dl.installing_tools ? 'disabled' : ''}>${dl.installing_tools ? 'Installing...' : 'Install yt-dlp &amp; ffmpeg (1-Click)'}</button>` : ''}
         ${dl.install_status ? `<div class="dl-status" style="margin-bottom:8px;">${esc(dl.install_status)}</div>` : ''}
-        <div class="add-row">
+        <div class="add-row" style="margin-bottom:0;">
           <input id="yt-url-input" placeholder="Paste any video, audio, or direct media URL..." value="${isYt ? esc(state.active_url) : ''}" />
           <button class="btn btn-primary" id="dl-video-btn">Download Video</button>
           <button class="btn btn-green" id="dl-audio-btn">Download Audio</button>
         </div>
-        <div id="dl-items"></div>
+        <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+          <button class="btn" id="dl-view-hist-btn" style="height:26px;padding:0 10px;font-size:11px;">View Download History →</button>
+        </div>
       </div>
       <div class="grid-2">
         <div>
@@ -1432,10 +1774,8 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
       if (installed) send({ type: 'open_extension_popup', folder: 'bitwarden' });
       else send({ type: 'install_cws_extension', id: 'nngceckbapebfimnlniiiahkandclblb', slug: 'bitwarden' });
     });
-    const itemsEl = document.getElementById('dl-items');
-    if (dl.items && dl.items.length) {
-      itemsEl.innerHTML = dl.items.slice(0, 5).map(it => `<div style="margin-top:8px;"><div style="display:flex;justify-content:space-between;font-size:11.2px;"><span style="font-weight:600;">${it.mode === 'audio' ? '♪ Song' : (it.mode === 'direct' ? '▣ Image / File' : '▶ Video')}</span><span style="color:${it.failed ? '#f87171' : (it.done ? '#4ade80' : '#60a5fa')};">${it.done ? (it.failed ? 'Failed' : 'Done') : Math.round(it.progress) + '%'}</span></div><div class="dl-bar"><div class="dl-bar-fill" style="width:${it.progress}%;"></div></div><div class="dl-status">${esc(it.status)}</div></div>`).join('');
-    }
+    const dvh = document.getElementById('dl-view-hist-btn');
+    if (dvh) dvh.addEventListener('click', () => { state.panel = 'downloads'; renderActiveSection(); send({ type: 'switch_panel', panel: 'downloads' }); });
   }
 
   function renderHome() {
@@ -1570,50 +1910,67 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
       ['#06b6d4', '#06b6d4', 'Ocean'],
     ];
     const tColor = state.theme_color || '';
+    const isCustomTheme = Boolean(tColor) && !themeSwatches.some(([val]) => val.toLowerCase() === tColor.toLowerCase());
     const aMode = state.accent_mode || 'wallpaper';
     const aColor = state.accent_color || '#3b82f6';
     const wpAccent = state.wallpaper_accent_color || '#3b82f6';
     contentEl.innerHTML = `
-      <div class="settings-stack">
-        <div>
-          <div class="card-title-sm">Theme &amp; Accent</div>
-          <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <div>
-                <div class="setting-label">Theme Color</div>
-                <div class="setting-desc">Tints Sequoia surfaces, controls, and the default wallpaper live.</div>
+      <div class="grid-2">
+        <div class="settings-stack">
+          <div>
+            <div class="card-title-sm">Theme Color</div>
+            <div class="card">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                <div>
+                  <div class="setting-label">Browser Theme</div>
+                  <div class="setting-desc">Tints Sequoia surfaces, controls, and the default wallpaper live.</div>
+                </div>
+                ${tColor ? `<button class="btn" id="theme-reset-btn" style="height:26px;padding:0 10px;font-size:11px;flex-shrink:0;">Reset</button>` : ''}
               </div>
-              <div style="display:flex;align-items:center;gap:8px;">
-                ${tColor ? `<button class="btn" id="theme-reset-btn" style="height:26px;padding:0 10px;font-size:11px;">Reset</button>` : ''}
-                <input type="color" class="color-pick" id="theme-custom-pick" value="${esc(tColor || '#2563eb')}" title="Pick any theme color" />
+              <div class="theme-grid">
+                ${themeSwatches.map(([val, bg, name]) => `<button class="theme-pill ${(tColor || '').toLowerCase() === val.toLowerCase() ? 'active' : ''}" data-theme="${val}"><span class="theme-dot" style="background:${bg};"></span>${name}</button>`).join('')}
+                <label class="theme-pill ${isCustomTheme ? 'active' : ''}" title="Pick any custom theme color">
+                  <span class="theme-dot ${isCustomTheme ? '' : 'rainbow'}" ${isCustomTheme ? `style="background:${esc(tColor)};"` : ''}></span>
+                  ${isCustomTheme ? esc(tColor.toUpperCase()) : 'Custom'}
+                  <input type="color" class="hidden-color-input" id="theme-custom-pick" value="${esc(tColor || '#2563eb')}" />
+                </label>
               </div>
-            </div>
-            <div class="theme-grid">
-              ${themeSwatches.map(([val, bg, name]) => `<button class="theme-pill ${(tColor || '').toLowerCase() === val.toLowerCase() ? 'active' : ''}" data-theme="${val}"><span class="theme-dot" style="background:${bg};"></span>${name}</button>`).join('')}
             </div>
           </div>
-          <div class="card" style="margin-top:12px;">
-            <div class="setting-label">Accent Color Source</div>
-            <div class="setting-desc">Used for highlights when Theme Color is set to Obsidian.</div>
-            <div class="side-seg tri">
-              <button class="side-btn ${aMode === 'wallpaper' ? 'active' : ''}" data-amode="wallpaper"><span class="accent-dot" style="background:${esc(wpAccent)}"></span>Wallpaper</button>
-              <button class="side-btn ${aMode === 'custom' ? 'active' : ''}" data-amode="custom">Custom</button>
-              <button class="side-btn ${aMode === 'off' ? 'active' : ''}" data-amode="off">Off</button>
+          <div>
+            <div class="card-title-sm">Accent Color</div>
+            <div class="card">
+              <div class="setting-label">Accent Source</div>
+              <div class="setting-desc">Used for highlights when Theme Color is set to Obsidian.</div>
+              <div class="side-seg tri">
+                <button class="side-btn ${aMode === 'wallpaper' ? 'active' : ''}" data-amode="wallpaper"><span class="accent-dot" style="background:${esc(wpAccent)}"></span>Wallpaper</button>
+                <button class="side-btn ${aMode === 'custom' ? 'active' : ''}" data-amode="custom">Custom</button>
+                <button class="side-btn ${aMode === 'off' ? 'active' : ''}" data-amode="off">Off</button>
+              </div>
+              ${aMode === 'custom' ? `<div class="swatches" style="margin-top:11px;align-items:center;">${accentSwatches.map(c => `<button class="swatch ${aColor.toLowerCase() === c ? 'active' : ''}" data-acolor="${c}" style="background:${c}"></button>`).join('')}<label class="swatch-pick" title="Pick custom accent color"><input type="color" class="hidden-color-input" id="accent-custom-pick" value="${esc(aColor)}" /></label></div>` : ''}
             </div>
-            ${aMode === 'custom' ? `<div class="swatches" style="margin-top:11px;align-items:center;">${accentSwatches.map(c => `<button class="swatch ${aColor.toLowerCase() === c ? 'active' : ''}" data-acolor="${c}" style="background:${c}"></button>`).join('')}<input type="color" class="color-pick" id="accent-custom-pick" value="${esc(aColor)}" title="Custom color" /></div>` : ''}
           </div>
         </div>
 
-        <div>
-          <div class="card-title-sm">Interface &amp; Dark Mode</div>
-          <div class="card">
-            <div class="setting-row"><div><div class="setting-label">Website Dark Mode</div><div class="setting-desc">Color-safe dark mode across every site (including maps).</div></div><button class="switch accent ${state.dark_mode_sites ? 'on' : ''}" id="app-dark-toggle"></button></div>
-            ${state.dark_mode_sites ? `
-              <div class="grid-2" style="margin-top:12px;">
-                <div class="slider-row" style="margin:0;"><div class="slider-top"><span>Brightness</span><strong id="app-dk-b-val">${state.dark_mode_brightness ?? 96}%</strong></div><input type="range" id="dk-b-slider" min="65" max="115" value="${state.dark_mode_brightness ?? 96}" /></div>
-                <div class="slider-row" style="margin:0;"><div class="slider-top"><span>Contrast</span><strong id="app-dk-c-val">${state.dark_mode_contrast ?? 102}%</strong></div><input type="range" id="dk-c-slider" min="80" max="125" value="${state.dark_mode_contrast ?? 102}" /></div>
-              </div>` : ''}
-            <div class="setting-row"><div><div class="setting-label">Reduced Motion</div><div class="setting-desc">Turns off slide, spring &amp; reveal animations.</div></div><button class="switch accent ${state.reduced_motion ? 'on' : ''}" id="motion-toggle"></button></div>
+        <div class="settings-stack">
+          <div>
+            <div class="card-title-sm">Website Dark Mode</div>
+            <div class="card">
+              <div class="setting-row"><div><div class="setting-label">Dark Mode on Websites</div><div class="setting-desc">Color-safe dark mode across every site (including maps).</div></div><button class="switch accent ${state.dark_mode_sites ? 'on' : ''}" id="app-dark-toggle"></button></div>
+              ${state.dark_mode_sites ? `
+                <div class="slider-row"><div class="slider-top"><span>Brightness</span><strong id="app-dk-b-val">${state.dark_mode_brightness ?? 96}%</strong></div><input type="range" id="dk-b-slider" min="65" max="115" value="${state.dark_mode_brightness ?? 96}" /></div>
+                <div class="slider-row"><div class="slider-top"><span>Contrast</span><strong id="app-dk-c-val">${state.dark_mode_contrast ?? 102}%</strong></div><input type="range" id="dk-c-slider" min="80" max="125" value="${state.dark_mode_contrast ?? 102}" /></div>` : ''}
+            </div>
+          </div>
+          <div>
+            <div class="card-title-sm">Motion &amp; Themes</div>
+            <div class="card">
+              <div class="setting-row"><div><div class="setting-label">Reduced Motion</div><div class="setting-desc">Turns off slide, spring &amp; reveal animations.</div></div><button class="switch accent ${state.reduced_motion ? 'on' : ''}" id="motion-toggle"></button></div>
+              <div style="display:flex;gap:8px;margin-top:12px;">
+                <button class="btn" id="open-home-cfg-btn" style="flex:1;">Customize Home Page</button>
+                <button class="btn btn-emerald" id="open-store-themes-btn" style="flex:1;">Sequoia Store ↗</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>`;
@@ -1631,6 +1988,8 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
       dkc.addEventListener('input', () => { document.getElementById('app-dk-c-val').textContent = dkc.value + '%'; send({ type: 'set_dark_mode_tuning', brightness: Number(dkb.value), contrast: Number(dkc.value) }); });
     }
     document.getElementById('motion-toggle').addEventListener('click', () => send({ type: 'set_reduced_motion', enabled: !state.reduced_motion }));
+    document.getElementById('open-home-cfg-btn').addEventListener('click', () => { state.panel = 'home'; renderActiveSection(); send({ type: 'switch_panel', panel: 'home' }); });
+    document.getElementById('open-store-themes-btn').addEventListener('click', () => send({ type: 'open_extensions_page' }));
   }
 
   function renderSettings() {
@@ -1638,47 +1997,69 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     const side = state.sidebar_side === 'right' ? 'right' : 'left';
     contentEl.innerHTML = `
       <div class="settings-stack">
-        <div>
-          <div class="card-title-sm">Browser &amp; Layout</div>
-          <div class="card">
-            <div class="setting-row">
-              <div>
-                <div class="setting-label">Sidebar Position</div>
-                <div class="setting-desc">Dock tabs sidebar on the left or right edge.</div>
-              </div>
-              <div class="side-seg" style="margin:0;width:168px;">
-                <button class="side-btn ${side === 'left' ? 'active' : ''}" data-side="left" style="padding:6px 8px;">Left</button>
-                <button class="side-btn ${side === 'right' ? 'active' : ''}" data-side="right" style="padding:6px 8px;">Right</button>
+        <div class="grid-2">
+          <div class="settings-stack">
+            <div>
+              <div class="card-title-sm">Browser &amp; Layout</div>
+              <div class="card">
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-label">Sidebar Position</div>
+                    <div class="setting-desc">Dock tabs sidebar on the left or right edge.</div>
+                  </div>
+                  <div class="side-seg" style="margin:0;width:152px;">
+                    <button class="side-btn ${side === 'left' ? 'active' : ''}" data-side="left" style="padding:6px 8px;">Left</button>
+                    <button class="side-btn ${side === 'right' ? 'active' : ''}" data-side="right" style="padding:6px 8px;">Right</button>
+                  </div>
+                </div>
+                <div class="setting-row"><div><div class="setting-label">Always Show Top Bar</div><div class="setting-desc">Keep search bar &amp; window buttons visible permanently.</div></div><button class="switch accent ${state.pin_chrome ? 'on' : ''}" id="pin-chrome-toggle"></button></div>
+                <div class="setting-row"><div><div class="setting-label">DRM Streaming Ready</div><div class="setting-desc">PlayReady &amp; Widevine for Netflix &amp; Udemy.</div></div><span class="chip" style="color:#4ade80;">Active</span></div>
               </div>
             </div>
-            <div class="setting-row"><div><div class="setting-label">Always Show Search &amp; Controls</div><div class="setting-desc">Keep the address pill and window buttons visible permanently.</div></div><button class="switch accent ${state.pin_chrome ? 'on' : ''}" id="pin-chrome-toggle"></button></div>
-            <div class="setting-row"><div><div class="setting-label">DRM Streaming Ready</div><div class="setting-desc">PlayReady &amp; Widevine hardware support for Netflix &amp; Udemy.</div></div><span class="chip" style="color:#4ade80;">Active</span></div>
-          </div>
-        </div>
 
-        <div>
-          <div class="card-title-sm">Search &amp; Startup</div>
-          <div class="card">
-            <div class="setting-label">Default Search Engine</div>
-            <div class="engine-grid" style="grid-template-columns:repeat(4,1fr);">${engines.map(([id, l]) => `<button class="engine-btn ${state.search_engine === id ? 'active' : ''}" data-engine="${id}">${l}</button>`).join('')}</div>
-            <div style="height:1px;background:rgba(255,255,255,0.06);margin:14px 0;"></div>
-            <div class="setting-label">On Startup</div>
-            <div class="setting-desc">Choose what opens whenever you launch Sequoia.</div>
-            <div class="side-seg tri" style="margin-top:9px;">
-              <button class="side-btn ${(state.startup_mode || 'start_new') === 'start_new' ? 'active' : ''}" data-smode="start_new">Start New</button>
-              <button class="side-btn ${state.startup_mode === 'continue' ? 'active' : ''}" data-smode="continue">Pick Up</button>
-              <button class="side-btn ${state.startup_mode === 'selected' ? 'active' : ''}" data-smode="selected">Selected</button>
-            </div>
-            ${state.startup_mode === 'selected' ? `
-              <div class="add-row" style="margin-top:10px;">
-                <input id="startup-url-input" placeholder="https://github.com or youtube.com" />
-                <button class="btn btn-emerald" id="add-startup-btn">Add</button>
+            <div>
+              <div class="card-title-sm">Default Search Engine</div>
+              <div class="card">
+                <div class="engine-grid" style="margin-top:0;">${engines.map(([id, l]) => `<button class="engine-btn ${state.search_engine === id ? 'active' : ''}" data-engine="${id}">${l}</button>`).join('')}</div>
               </div>
-              <div style="display:flex;flex-direction:column;gap:5px;margin-top:8px;">
-                ${(state.startup_urls || []).length
-                  ? (state.startup_urls || []).map(u => `<div class="item-row" style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:9px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);"><span class="item-sub" style="color:var(--text);margin:0;">${esc(u)}</span><button class="mini-btn del" data-rm-startup="${esc(u)}" title="Remove">✕</button></div>`).join('')
-                  : `<div class="setting-desc">No startup sites added yet.</div>`}
-              </div>` : ''}
+            </div>
+          </div>
+
+          <div class="settings-stack">
+            <div>
+              <div class="card-title-sm">On Startup</div>
+              <div class="card">
+                <div class="setting-label">Launch Behavior</div>
+                <div class="setting-desc">Choose what opens whenever you start Sequoia.</div>
+                <div class="side-seg tri" style="margin-top:10px;">
+                  <button class="side-btn ${(state.startup_mode || 'start_new') === 'start_new' ? 'active' : ''}" data-smode="start_new">Start New</button>
+                  <button class="side-btn ${state.startup_mode === 'continue' ? 'active' : ''}" data-smode="continue">Pick Up</button>
+                  <button class="side-btn ${state.startup_mode === 'selected' ? 'active' : ''}" data-smode="selected">Selected</button>
+                </div>
+                ${state.startup_mode === 'selected' ? `
+                  <div class="add-row" style="margin-top:10px;margin-bottom:0;">
+                    <input id="startup-url-input" placeholder="https://github.com or youtube.com" />
+                    <button class="btn btn-emerald" id="add-startup-btn">Add</button>
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:5px;margin-top:8px;">
+                    ${(state.startup_urls || []).length
+                      ? (state.startup_urls || []).map(u => `<div class="item-row" style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:9px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);"><span class="item-sub" style="color:var(--text);margin:0;">${esc(u)}</span><button class="mini-btn del" data-rm-startup="${esc(u)}" title="Remove">✕</button></div>`).join('')
+                      : `<div class="setting-desc">No startup sites added yet.</div>`}
+                  </div>` : ''}
+              </div>
+            </div>
+
+            <div>
+              <div class="card-title-sm">Keyboard Shortcuts</div>
+              <div class="card">
+                <div class="kbd-row"><span>Show / hide sidebar</span><kbd>Ctrl + \\</kbd></div>
+                <div class="kbd-row"><span>Show search bar</span><kbd>Ctrl + L</kbd></div>
+                <div class="kbd-row"><span>New / Close tab</span><kbd>Ctrl + T / W</kbd></div>
+                <div class="kbd-row"><span>Bookmark page</span><kbd>Ctrl + D</kbd></div>
+                <div class="kbd-row"><span>Bookmarks / History</span><kbd>Ctrl + B / H</kbd></div>
+                <div class="kbd-row"><span>Sequoia Shield</span><kbd>Ctrl + Shift + A</kbd></div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1705,16 +2086,12 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
           </div>
 
           <div>
-            <div class="card-title-sm">Shortcuts &amp; Storage</div>
+            <div class="card-title-sm">Storage &amp; Setup</div>
             <div class="card">
-              <div class="kbd-row"><span>Show / hide sidebar</span><kbd>Ctrl + \\</kbd></div>
-              <div class="kbd-row"><span>Show search bar</span><kbd>Ctrl + L</kbd></div>
-              <div class="kbd-row"><span>New / Close tab</span><kbd>Ctrl + T / W</kbd></div>
-              <div class="kbd-row"><span>Bookmark page</span><kbd>Ctrl + D</kbd></div>
-              <div class="kbd-row"><span>Bookmarks / History</span><kbd>Ctrl + B / H</kbd></div>
-              <div class="kbd-row"><span>Sequoia Shield</span><kbd>Ctrl + Shift + A</kbd></div>
-              <div class="path-box" style="margin-top:12px;">${esc(state.storage_path)}</div>
-              <button class="btn btn-full" id="replay-welcome-btn" style="margin-top:10px;margin-bottom:0;">Replay Welcome Setup</button>
+              <div class="setting-label">Local Profile Folder</div>
+              <div class="setting-desc">All bookmarks, history, extensions &amp; settings stay on your PC.</div>
+              <div class="path-box" style="margin-top:10px;">${esc(state.storage_path)}</div>
+              <button class="btn btn-full" id="replay-welcome-btn" style="margin-top:12px;margin-bottom:0;">Replay Welcome Setup</button>
             </div>
           </div>
         </div>
@@ -1852,15 +2229,114 @@ pub const PANEL_HTML: &str = r####"<!DOCTYPE html>
     const gh = document.getElementById('upd-open-gh'); if (gh) gh.addEventListener('click', () => send({ type: 'open_url', url: u.release_url || 'https://github.com/AnuragSharma944/Sequoia/releases', new_tab: true }));
   }
 
+  function fmtBytes(b) {
+    const n = Number(b || 0);
+    if (!n || n <= 0) return '0 B';
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+    return (n / 1073741824).toFixed(2) + ' GB';
+  }
+  function fmtEta(secs) {
+    if (secs === null || secs === undefined || isNaN(secs) || secs < 0) return '';
+    const s = Math.round(Number(secs));
+    if (s <= 0) return '';
+    if (s < 60) return s + 's left';
+    const m = Math.floor(s / 60), rem = s % 60;
+    if (m < 60) return `${m}m ${rem}s left`;
+    const h = Math.floor(m / 60);
+    return `${h}h ${m % 60}m left`;
+  }
+  function renderDownloads() {
+    const dl = state.downloader || { output_dir: '', items: [] };
+    const items = dl.items || [];
+    const active = items.filter(i => !i.done);
+    const done = items.filter(i => i.done);
+    const kindLabel = (it) => it.kind === 'video' ? 'Video' : (it.kind === 'audio' ? 'Audio' : (it.kind === 'image' ? 'Image' : 'File'));
+    const kindIcon = (it) => it.kind === 'video'
+      ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>'
+      : (it.kind === 'audio'
+          ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>'
+          : (it.kind === 'image'
+              ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>'
+              : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>'));
+
+    const activeHtml = active.length ? `
+      <div class="card-title-sm" style="margin-top:4px;">Downloading (${active.length})</div>
+      ${active.map(it => {
+        const sizeStr = it.total_bytes > 0 ? `${fmtBytes(it.bytes_received)} / ${fmtBytes(it.total_bytes)}` : (it.bytes_received > 0 ? fmtBytes(it.bytes_received) : 'Preparing...');
+        const spdStr = it.speed_bps > 0 ? `${fmtBytes(it.speed_bps)}/s` : '';
+        const etaStr = fmtEta(it.eta_secs);
+        const meta = [sizeStr, spdStr, etaStr].filter(Boolean).join('  ·  ');
+        return `<div class="card" style="margin-bottom:10px;">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <div class="shield-orb blue">${kindIcon(it)}</div>
+            <div style="flex:1;min-width:0;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div class="item-title" style="font-size:13px;">${esc(it.file_name || it.url)}</div>
+                <span class="chip" style="color:#60a5fa;flex-shrink:0;">${Math.round(it.progress || 0)}%</span>
+              </div>
+              <div class="dl-bar" style="margin:7px 0 6px;"><div class="dl-bar-fill" style="width:${Math.max(2, Math.min(100, it.progress || 0))}%;"></div></div>
+              <div style="display:flex;justify-content:space-between;gap:10px;font-size:11.2px;color:var(--text-2);">
+                <span>${esc(meta || it.status)}</span>
+                <span>${kindLabel(it)}</span>
+              </div>
+            </div>
+          </div>
+        </div>`;
+      }).join('')}` : '';
+
+    const histHtml = done.length ? `
+      <div class="card-title-sm" style="margin-top:${active.length ? '14px' : '4px'};">History (${done.length})</div>
+      ${done.map(it => {
+        const sizeTxt = it.total_bytes > 0 ? fmtBytes(it.total_bytes) : (it.bytes_received > 0 ? fmtBytes(it.bytes_received) : '');
+        const sub = [kindLabel(it), sizeTxt, it.failed ? (it.status || 'Failed') : relTime(it.timestamp)].filter(Boolean).join('  ·  ');
+        return `<div class="card" style="margin-bottom:8px;padding:12px 14px;">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <div class="shield-orb ${it.failed ? 'red' : 'off'}" style="width:34px;height:34px;">${kindIcon(it)}</div>
+            <div style="flex:1;min-width:0;">
+              <div class="item-title" style="font-size:12.8px;">${esc(it.file_name || it.status || it.url)}</div>
+              <div class="item-sub" style="color:${it.failed ? '#f87171' : 'var(--text-2)'};">${esc(sub)}</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              ${!it.failed && it.file_path ? `<button class="btn" data-dl-open="${esc(it.file_path)}" style="height:28px;padding:0 11px;font-size:11.2px;">Open</button>` : ''}
+              ${!it.failed && it.file_path ? `<button class="btn" data-dl-show="${esc(it.file_path)}" style="height:28px;padding:0 11px;font-size:11.2px;">Folder</button>` : ''}
+              <button class="mini-btn del" data-dl-rm="${it.id}" title="Remove from history">✕</button>
+            </div>
+          </div>
+        </div>`;
+      }).join('')}` : (!active.length ? `<div class="empty">No downloads yet.<br/>Download any app, file, video, audio, or image and track live speed, progress &amp; ETA here.</div>` : '');
+
+    contentEl.innerHTML = `
+      <div class="row-actions" style="align-items:center;justify-content:space-between;flex-wrap:wrap;">
+        <div class="path-box" style="margin:0;flex:1;min-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(dl.output_dir || '')}">${esc(dl.output_dir || '')}</div>
+        <div style="display:flex;gap:7px;">
+          <button class="btn" id="dlp-pick">Change Folder</button>
+          <button class="btn" id="dlp-open-dir">Open Folder</button>
+          ${done.length ? `<button class="btn btn-danger" id="dlp-clear">Clear History</button>` : ''}
+        </div>
+      </div>
+      ${activeHtml}${histHtml}`;
+    document.getElementById('dlp-pick').addEventListener('click', () => send({ type: 'pick_download_dir' }));
+    document.getElementById('dlp-open-dir').addEventListener('click', () => send({ type: 'open_downloads_dir' }));
+    const clr = document.getElementById('dlp-clear'); if (clr) clr.addEventListener('click', () => send({ type: 'clear_download_history' }));
+    contentEl.querySelectorAll('[data-dl-open]').forEach(b => b.addEventListener('click', () => send({ type: 'open_download_file', path: b.dataset.dlOpen })));
+    contentEl.querySelectorAll('[data-dl-show]').forEach(b => b.addEventListener('click', () => send({ type: 'reveal_download_file', path: b.dataset.dlShow })));
+    contentEl.querySelectorAll('[data-dl-rm]').forEach(b => b.addEventListener('click', () => send({ type: 'remove_download_item', id: Number(b.dataset.dlRm) })));
+  }
+
   function renderActiveSection() {
     applyAccentCss(state.accent_mode, state.accent_color, state.wallpaper_accent_color, state.theme_color);
     extractWallpaperAccent(state.wallpaper_version ?? 0);
     titleEl.textContent = TITLES[state.panel] || 'Settings';
     navShield.textContent = state.adblock?.active_tab_blocked > 99 ? '99+' : String(state.adblock?.active_tab_blocked || 0);
+    const activeDls = (state.downloader?.items || []).filter(i => !i.done).length;
+    if (navDl) { navDl.textContent = String(activeDls); navDl.style.display = activeDls > 0 ? 'inline-flex' : 'none'; }
     if (navUpdate) navUpdate.style.display = state.updater?.update_available ? 'inline-flex' : 'none';
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.panel === state.panel));
     if (state.panel === 'bookmarks') renderBookmarks();
     else if (state.panel === 'history') renderHistory();
+    else if (state.panel === 'downloads') renderDownloads();
     else if (state.panel === 'adblock') renderAdblock();
     else if (state.panel === 'extensions') renderExtensions();
     else if (state.panel === 'home') renderHome();
@@ -1969,6 +2445,7 @@ pub fn render_newtab_html(
     gap: 10px; max-width: 760px;
   }}
   .sc-tile {{
+    position: relative;
     display: flex; flex-direction: column; align-items: center; gap: 6px;
     width: 74px; padding: 10px 6px 8px 6px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.14);
     background: rgba(16, 19, 27, 0.72); color: #f4f6fb; text-decoration: none; cursor: pointer;
@@ -1977,6 +2454,18 @@ pub fn render_newtab_html(
   }}
   .sc-tile:hover {{ transform: translateY(-3px) scale(1.04); background: rgba(28, 33, 46, 0.88); border-color: rgba(255,255,255,0.28); }}
   .sc-tile:active {{ transform: scale(0.95); }}
+  .sc-rm {{
+    position: absolute; top: -6px; right: -6px;
+    width: 20px; height: 20px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.22); background: rgba(22, 26, 36, 0.96);
+    color: rgba(255,255,255,0.9); font-size: 10.5px; font-weight: 700; line-height: 1;
+    display: grid; place-items: center; cursor: pointer;
+    opacity: 0; transform: scale(0.75); pointer-events: none;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.45);
+    transition: opacity 140ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background 140ms ease, color 140ms ease;
+  }}
+  .sc-tile:hover .sc-rm {{ opacity: 1; transform: scale(1); pointer-events: auto; }}
+  .sc-rm:hover {{ background: #ef4444; border-color: #f87171; color: #fff; }}
   .sc-icon {{ width: 32px; height: 32px; border-radius: 10px; background: rgba(255,255,255,0.08); display: grid; place-items: center; }}
   .sc-icon svg {{ width: 17px; height: 17px; }}
   .sc-letter {{ font-size: 14px; font-weight: 700; }}
@@ -2063,9 +2552,10 @@ pub fn render_newtab_html(
       for (const item of cfg.shortcuts) {{
         const a = document.createElement('a');
         a.className = 'sc-tile'; a.href = item.url;
-        a.title = `${{item.title}} (Right-click to remove)`;
-        a.innerHTML = `<div class="sc-icon">${{brandIcon(item)}}</div><div class="sc-name"></div>`;
+        a.title = item.title;
+        a.innerHTML = `<button class="sc-rm" type="button" title="Remove shortcut">✕</button><div class="sc-icon">${{brandIcon(item)}}</div><div class="sc-name"></div>`;
         a.querySelector('.sc-name').textContent = item.title;
+        a.querySelector('.sc-rm').addEventListener('click', (ev) => {{ ev.preventDefault(); ev.stopPropagation(); send({{ type: 'remove_home_shortcut', url: item.url }}); }});
         a.addEventListener('contextmenu', (ev) => {{ ev.preventDefault(); send({{ type: 'remove_home_shortcut', url: item.url }}); }});
         scEl.appendChild(a);
       }}
@@ -2327,7 +2817,7 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
   const DEFAULT_CURATED = [
     {{ name: 'Proton Pass', desc: 'Private, end-to-end encrypted passwords & email aliases (native MV3 extension).', url: 'https://pass.proton.me/', cat: 'Security', cws_id: 'ghmbeldphafepmbegfdlkpapadhbakde', slug: 'proton-pass' }},
     {{ name: 'Bitwarden', desc: 'Open-source encrypted password manager & autofill (native MV3 extension).', url: 'https://vault.bitwarden.com/', cat: 'Security', cws_id: 'nngceckbapebfimnlniiiahkandclblb', slug: 'bitwarden' }},
-    {{ name: 'uBlock Origin', desc: 'Official wide-spectrum ad & tracker blocker.', url: 'https://github.com/gorhill/uBlock/releases', cat: 'Privacy' }},
+    {{ name: 'uBlock Origin Lite', desc: 'Official gorhill MV3 ad & tracker blocker — works directly inside Sequoia.', url: 'https://github.com/gorhill/uBlock/releases', cat: 'Privacy', cws_id: 'ddkjiahejlhfcafbddmgiahcphecmpfh', slug: 'ublock-origin-lite' }},
     {{ name: 'SponsorBlock', desc: 'Skip sponsored segments in YouTube videos automatically.', url: 'https://sponsor.ajay.app/', cat: 'Media' }},
     {{ name: 'Dark Reader', desc: 'Customizable dark theme for every website.', url: 'https://darkreader.org/', cat: 'Appearance' }},
     {{ name: 'JSON Formatter', desc: 'Readable, collapsible JSON viewer for developers.', url: 'https://github.com/callumlocke/json-formatter', cat: 'Productivity' }},
@@ -2479,17 +2969,15 @@ pub fn render_extensions_page_html(state_json: &str) -> String {
         ${{!dl.yt_dlp_ready || !dl.ffmpeg_ready ? `<button class="btn btn-blue" id="inst-dl" ${{dl.installing_tools ? 'disabled' : ''}}>${{dl.installing_tools ? 'Installing yt-dlp & ffmpeg...' : 'Install yt-dlp & ffmpeg (1-Click)'}}</button>` : ''}}
         ${{dl.install_status ? `<div class="ver">${{esc(dl.install_status)}}</div>` : ''}}
         <div class="dl-row"><input class="dl-input" id="yt-url" placeholder="Paste any video, audio, or media URL..." /><button class="btn btn-blue" id="go-vid">Download Video</button><button class="btn btn-green" id="go-aud">Download Audio</button></div>
-        <div id="dl-list"></div>`;
+        <div style="display:flex;justify-content:flex-end;margin-top:8px;"><button class="btn" id="open-dl-hist" style="height:28px;padding:0 12px;font-size:11.4px;">View Download History →</button></div>`;
       c.querySelector('#open-dl').addEventListener('click', () => send({{ type: 'open_downloads_dir' }}));
       c.querySelector('#pick-dl').addEventListener('click', () => send({{ type: 'pick_download_dir' }}));
       c.querySelector('#reset-dl-dir').addEventListener('click', () => send({{ type: 'reset_download_dir' }}));
+      c.querySelector('#open-dl-hist').addEventListener('click', () => send({{ type: 'toggle_panel', panel: 'downloads' }}));
       const ib = c.querySelector('#inst-dl'); if (ib) ib.addEventListener('click', () => send({{ type: 'install_dl_tools' }}));
       const inp = c.querySelector('#yt-url');
       c.querySelector('#go-vid').addEventListener('click', () => {{ if (inp.value.trim()) send({{ type: 'download_media', url: inp.value.trim(), mode: 'video' }}); }});
       c.querySelector('#go-aud').addEventListener('click', () => {{ if (inp.value.trim()) send({{ type: 'download_media', url: inp.value.trim(), mode: 'audio' }}); }});
-      if (dl.items && dl.items.length) {{
-        c.querySelector('#dl-list').innerHTML = dl.items.slice(0, 4).map(it => `<div style="margin-top:8px;"><div style="display:flex;justify-content:space-between;font-size:11.6px;"><span>${{it.mode === 'audio' ? '♪ Song' : (it.mode === 'direct' ? '▣ Image / File' : '▶ Video')}}</span><span>${{it.done ? (it.failed ? 'Failed' : 'Done') : Math.round(it.progress) + '%'}}</span></div><div class="dl-bar"><div class="dl-fill" style="width:${{it.progress}}%"></div></div><div class="ver">${{esc(it.status)}}</div></div>`).join('');
-      }}
       builtin.appendChild(c);
     }}
 
@@ -3073,6 +3561,8 @@ pub const CONTENT_INIT_SCRIPT: &str = r####"
 
   window.addEventListener('contextmenu', (e) => {
     closeCtx();
+    // Never show custom download menu on Home Page / New Tab / Sequoia internal pages!
+    if (location.hostname === 'rustbrowser.localhost' || location.protocol === 'rustbrowser:' || location.href.startsWith('http://rustbrowser.localhost')) return;
     const target = e.target;
     if (!target || !target.closest) return;
     const items = [];
@@ -3139,6 +3629,9 @@ pub const CONTENT_INIT_SCRIPT: &str = r####"
     (document.body || document.documentElement).appendChild(menu);
     sqCtxEl = menu;
   }, true);
+  // Native overlay handles the fullscreen top-center Exit button so it floats above YouTube, Netflix, DRM & iframe players.
+  window.__SQ_SET_FS__ = () => {};
+
   window.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;
     const key = (e.key || '').toLowerCase();
@@ -3150,6 +3643,7 @@ pub const CONTENT_INIT_SCRIPT: &str = r####"
     else if (mod && key === 'd') { e.preventDefault(); send({ type: 'toggle_bookmark' }); }
     else if (mod && key === 'b') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'bookmarks' }); }
     else if (mod && key === 'h') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'history' }); }
+    else if (mod && key === 'j') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'downloads' }); }
     else if (mod && e.shiftKey && key === 'a') { e.preventDefault(); send({ type: 'toggle_panel', panel: 'adblock' }); }
     else if (mod && e.key === 'Tab') { e.preventDefault(); send({ type: 'cycle_tab', forward: !e.shiftKey }); }
     else if (mod && e.key >= '1' && e.key <= '9') { e.preventDefault(); send({ type: 'switch_tab_index', index: Number(e.key) - 1 }); }

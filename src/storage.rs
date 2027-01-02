@@ -68,7 +68,7 @@ impl Default for HomeConfig {
             clock_color: "#ffffff".to_string(),
             greeting: String::new(),
             show_shortcuts: true,
-            shortcuts: default_essentials(),
+            shortcuts: Vec::new(),
             wallpaper_dim: 0,
         }
     }
@@ -549,7 +549,7 @@ impl Storage {
     }
 
     pub fn reset_home_shortcuts(&mut self) {
-        self.data.home_config.shortcuts = default_essentials();
+        self.data.home_config.shortcuts.clear();
         let _ = self.save();
     }
 

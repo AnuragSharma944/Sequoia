@@ -74,7 +74,18 @@ pub fn install_cws_extension(extensions_dir: &Path, cws_id_or_url: &str, slug_hi
     let id = extract_cws_id(cws_id_or_url)
         .ok_or_else(|| "Invalid Chrome Web Store extension ID or URL.".to_string())?;
     let slug = match slug_hint {
-        Some(s) if !s.trim().is_empty() => s.trim().to_string(),
+        Some(s) if !s.trim().is_empty() => {
+            let clean: String = s
+                .trim()
+                .to_ascii_lowercase()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect();
+            if clean.is_empty() || clean.starts_with('.') {
+                return Err("Invalid extension folder name.".to_string());
+            }
+            clean
+        }
         _ if id == PROTON_PASS_ID => "proton-pass".to_string(),
         _ if id == BITWARDEN_ID => "bitwarden".to_string(),
         _ => format!("cws-{id}"),

@@ -405,6 +405,9 @@ pub const UBLOCK_COSMETIC_SCRIPT: &str = r####"
         }
         if (obj.playerResponse && typeof obj.playerResponse === 'object') stripAds(obj.playerResponse);
         if (obj.response && typeof obj.response === 'object') stripAds(obj.response);
+        if (obj.onResponseReceivedEndpoints && Array.isArray(obj.onResponseReceivedEndpoints)) {
+          obj.onResponseReceivedEndpoints = obj.onResponseReceivedEndpoints.filter(ep => !ep || !ep.adSlotRenderer);
+        }
       } catch (_) {}
       return obj;
     };
@@ -419,11 +422,57 @@ pub const UBLOCK_COSMETIC_SCRIPT: &str = r####"
       });
     } catch (_) {}
 
+    // Strip ad payloads from JSON.parse (catches SPA nav, inline scripts & XHR!)
+    try {
+      const origParse = JSON.parse;
+      JSON.parse = function () {
+        const parsed = origParse.apply(this, arguments);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          if ('adPlacements' in parsed || 'playerAds' in parsed || 'adSlots' in parsed || 'adBreakParams' in parsed || 'playerResponse' in parsed) {
+            stripAds(parsed);
+          }
+        }
+        return parsed;
+      };
+    } catch (_) {}
+
+    // Strip ad payloads from Response.prototype.json()
+    try {
+      const origJson = Response.prototype.json;
+      Response.prototype.json = async function () {
+        const data = await origJson.apply(this, arguments);
+        if (data && typeof data === 'object' && ('adPlacements' in data || 'playerAds' in data || 'adSlots' in data || 'adBreakParams' in data || 'playerResponse' in data)) {
+          return stripAds(data);
+        }
+        return data;
+      };
+    } catch (_) {}
+
+    // Abort YouTube ad XHRs before they reach the player
+    try {
+      const origXhrOpen = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (method, url) {
+        const u = String(url || '');
+        if (u && (/\/youtubei\/v1\/player\/ad_break/i.test(u) || /\/api\/stats\/ads/i.test(u) || /\/pagead\//i.test(u) || /\/get_midroll_info/i.test(u))) {
+          this.__sqBlockAd = true;
+        }
+        return origXhrOpen.apply(this, arguments);
+      };
+      const origXhrSend = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.send = function () {
+        if (this.__sqBlockAd) { try { this.abort(); } catch (_) {} return; }
+        return origXhrSend.apply(this, arguments);
+      };
+    } catch (_) {}
+
     if (typeof window.fetch === 'function') {
       const origFetch = window.fetch;
       window.fetch = async function () {
         const arg0 = arguments[0];
         const url = typeof arg0 === 'string' ? arg0 : (arg0 && arg0.url) || '';
+        if (url && (/\/youtubei\/v1\/player\/ad_break/i.test(url) || /\/api\/stats\/ads/i.test(url) || /\/pagead\//i.test(url))) {
+          return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
         const res = await origFetch.apply(this, arguments);
         if (url && url.includes('/youtubei/v1/player')) {
           try {
@@ -534,7 +583,7 @@ pub const UBLOCK_COSMETIC_SCRIPT: &str = r####"
     setInterval(() => {
       attachPlayerObserver();
       handleAds();
-    }, 250);
+    }, 100);
   }
 })();
 "####;
@@ -727,11 +776,17 @@ impl AdBlocker {
             }
             if matches_domain_set(&host, &g.allowlist).is_some() { return None; }
             let lower_url = request_url.to_ascii_lowercase();
-            let yt_ad = (host == "youtube.com" || host.ends_with(".youtube.com"))
+            let yt_ad = ((host == "youtube.com" || host.ends_with(".youtube.com"))
                 && (lower_url.contains("/api/stats/ads")
                     || lower_url.contains("/pagead/")
                     || lower_url.contains("/ptracking")
-                    || lower_url.contains("/get_midroll_info"));
+                    || lower_url.contains("/get_midroll_info")
+                    || lower_url.contains("/youtubei/v1/player/ad_break")
+                    || lower_url.contains("adformat=")
+                    || lower_url.contains("ad_type=")))
+                || (host.ends_with(".googlevideo.com")
+                    && lower_url.contains("/videoplayback")
+                    && (lower_url.contains("&oad=") || lower_url.contains("&ad_type=") || lower_url.contains("&ctier=l")));
             let fishy = SUSPICIOUS_REDIRECT_PATTERNS.iter().any(|p| lower_url.contains(p));
             if yt_ad {
                 Some("youtube-ads".to_string())

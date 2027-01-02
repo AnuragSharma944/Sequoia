@@ -39,8 +39,8 @@ const SIDEBAR_MAX_W: f64 = 420.0;
 
 // Centered Settings Modal (includes 32px transparent shadow padding on each side — zero clipping!)
 const MODAL_PAD: f64 = 32.0;
-const MODAL_MAX_W: f64 = 880.0 + MODAL_PAD * 2.0;
-const MODAL_MAX_H: f64 = 590.0 + MODAL_PAD * 2.0;
+const MODAL_MAX_W: f64 = 1040.0 + MODAL_PAD * 2.0;
+const MODAL_MAX_H: f64 = 700.0 + MODAL_PAD * 2.0;
 
 // Single rounded Windows Controls Pill (`⋯ — □ ×`) + generous transparent shadow padding
 const WINCTL_PILL_W: f64 = 152.0;
@@ -50,11 +50,20 @@ const WINCTL_WIN_H: f64 = WINCTL_PILL_H + 38.0; // 74.0 (10px top + 28px bottom 
 
 // Options dropdown menu + generous transparent shadow padding
 const MENU_WIN_W: f64 = 294.0;
-const MENU_WIN_H: f64 = 422.0;
+const MENU_WIN_H: f64 = 456.0;
+
+// Apple-like floating Downloads popover + generous transparent shadow padding
+const DL_WIN_W: f64 = 388.0;
+const DL_WIN_H: f64 = 368.0;
+
+// Native top-center Exit Fullscreen pill overlay (floats above YouTube, Netflix, DRM & iframe players)
+const FS_EXIT_WIN_W: f64 = 96.0;
+const FS_EXIT_WIN_H: f64 = 88.0;
 
 // Floating Topbar cluster (includes 24px side pad & 10px top / 28px bottom shadow pad)
 const TOPBAR_H: f64 = 44.0;
 const TOPBAR_PAD_X: f64 = 24.0;
+const PINNED_TOPBAR_RESERVE_H: f64 = 58.0; // reserves clean top strip when Always Show Top Bar is ON
 const TOPBAR_COMPACT_H: f64 = 82.0;
 const TOPBAR_REC_ROW_H: f64 = 40.0;
 const TOPBAR_MAX_DROPDOWN_H: f64 = 332.0;
@@ -164,6 +173,22 @@ enum WinctlMsg {
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+enum DlPopupMsg {
+    Close,
+    OpenAll,
+    OpenDir,
+    OpenFile { path: String },
+    CancelOrRemove { id: u64 },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum FsExitMsg {
+    Exit,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 enum MenuMsg {
     Close,
     Action { name: String },
@@ -223,6 +248,10 @@ enum PanelMsg {
     },
     ShieldBlocked { #[serde(default)] host: String },
     OpenDownloadsDir,
+    OpenDownloadFile { path: String },
+    RevealDownloadFile { path: String },
+    RemoveDownloadItem { id: u64 },
+    ClearDownloadHistory,
     PickDownloadDir,
     ResetDownloadDir,
     OpenExtensionsDir,
@@ -280,6 +309,7 @@ enum ContentMsg {
     CycleTab { forward: bool },
     SwitchTabIndex { index: usize },
     ClosePanel,
+    ExitFullscreen,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -316,9 +346,13 @@ enum UserEvent {
     Topbar(TopbarMsg),
     Winctl(WinctlMsg),
     Menu(MenuMsg),
+    DlPopup(DlPopupMsg),
+    DownloadPopupShow,
+    FsExit(FsExitMsg),
     Panel(PanelMsg),
-    Content(ContentMsg),
+    Content(u64, ContentMsg),
     NewWindow(String),
+    TriggerFileDownload(u64, String),
     TitleChanged(u64, String),
     PageLoadStarted(u64, String),
     PageLoadFinished(u64, String),
@@ -700,6 +734,17 @@ fn sync_chrome_views(
     ));
 }
 
+fn effective_accent_hex(storage: &Storage) -> String {
+    if !storage.data.theme_color.is_empty() {
+        return storage.data.theme_color.clone();
+    }
+    match storage.data.accent_mode.as_str() {
+        "off" => "#e5e9f2".to_string(),
+        "custom" => storage.data.accent_color.clone(),
+        _ => storage.data.wallpaper_accent_color.clone(),
+    }
+}
+
 fn effective_wallpaper_tint(storage: &Storage) -> (String, bool) {
     if !storage.data.theme_color.is_empty() {
         return (storage.data.theme_color.clone(), false);
@@ -794,6 +839,10 @@ fn sync_panel(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn content_top_y(storage: &Storage, fullscreen: bool) -> f64 {
+    if storage.data.pin_chrome && !fullscreen { PINNED_TOPBAR_RESERVE_H } else { 0.0 }
+}
+
 fn layout_all(
     window: &Window,
     sidebar_win: &Window,
@@ -801,6 +850,7 @@ fn layout_all(
     winctl_win: &Window,
     winctl_wv: &WebView,
     menu_win: &Window,
+    dl_win: &Window,
     panel_win: &Window,
     tabs: &HashMap<u64, Tab>,
     active_id: u64,
@@ -812,6 +862,7 @@ fn layout_all(
     dropdown_h: f64,
     winctl_shown: bool,
     menu_open: bool,
+    dl_open: bool,
     fullscreen: bool,
 ) {
     let (w, h) = window_logical_size(window);
@@ -821,6 +872,7 @@ fn layout_all(
         topbar_win.set_visible(false);
         winctl_win.set_visible(false);
         menu_win.set_visible(false);
+        dl_win.set_visible(false);
         panel_win.set_visible(false);
         for (&id, tab) in tabs {
             if id == active_id {
@@ -834,9 +886,11 @@ fn layout_all(
     }
 
     let (content_x, content_w, sb_w, is_right) = content_bounds(w, storage);
+    let top_y = content_top_y(storage, fullscreen);
+    let content_h = (h - top_y).max(100.0);
     // Show the NEW active tab FIRST, then hide inactive tabs — eliminates white gap flash on tab switch!
     if let Some(active_tab) = tabs.get(&active_id) {
-        let _ = active_tab.webview.set_bounds(rect(content_x, 0.0, content_w, h));
+        let _ = active_tab.webview.set_bounds(rect(content_x, top_y, content_w, content_h));
         let _ = active_tab.webview.set_visible(true);
     }
     for (&id, tab) in tabs {
@@ -882,6 +936,15 @@ fn layout_all(
         menu_win.set_visible(true);
     } else {
         menu_win.set_visible(false);
+    }
+
+    if dl_open && !menu_open {
+        let dx = (w - DL_WIN_W - 2.0).max(0.0);
+        let dy = 48.0;
+        place_overlay(window, dl_win, dx, dy, DL_WIN_W, DL_WIN_H);
+        dl_win.set_visible(true);
+    } else {
+        dl_win.set_visible(false);
     }
 
     if topbar_shown {
@@ -937,22 +1000,136 @@ mod win_webview {
     use tao::platform::windows::WindowExtWindows;
     use tao::window::Window;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
-        ICoreWebView2_13, ICoreWebView2_22, ICoreWebView2Profile7,
+        COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
+        COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_4, ICoreWebView2_13,
+        ICoreWebView2_22, ICoreWebView2Profile7,
     };
     use webview2_com::{
-        ContainsFullScreenElementChangedEventHandler, HistoryChangedEventHandler,
-        NavigationStartingEventHandler, ProfileAddBrowserExtensionCompletedHandler,
-        ProfileGetBrowserExtensionsCompletedHandler, WebResourceRequestedEventHandler, take_pwstr,
+        BytesReceivedChangedEventHandler, ContainsFullScreenElementChangedEventHandler,
+        DownloadStartingEventHandler, HistoryChangedEventHandler, NavigationStartingEventHandler,
+        ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
+        StateChangedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
     };
-    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute};
-    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, ScreenToClient, SetWindowRgn};
-    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
+    use windows::Win32::Graphics::Gdi::{
+        CreateRoundRectRgn, CreateSolidBrush, DeleteObject, FillRect, ScreenToClient, SetWindowRgn,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetCursorPos,
+        GetForegroundWindow, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+        WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT, WNDPROC, WS_CAPTION,
+        WS_EX_NOACTIVATE,
+    };
     use windows_core::{BOOL, HSTRING, Interface, PWSTR};
     use wry::{WebView, WebViewExtWindows};
 
     static LAST_RGN: std::sync::Mutex<(i32, i32, bool)> = std::sync::Mutex::new((0, 0, false));
+    static ORIG_WNDPROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+    static MAIN_BG_COLORREF: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x0013_0E0C);
+
+    pub fn set_main_bg_hex(window: &Window, hex: &str) {
+        let (r, g, b) = if hex.len() == 7 && hex.starts_with('#') {
+            if let Ok(n) = u32::from_str_radix(&hex[1..], 16) {
+                let r = ((n >> 16) & 255) as f32 / 255.0;
+                let g = ((n >> 8) & 255) as f32 / 255.0;
+                let b = (n & 255) as f32 / 255.0;
+                let max = r.max(g).max(b);
+                let min = r.min(g).min(b);
+                let d = max - min;
+                let l = (max + min) * 0.5;
+                let (h, s) = if d > 0.0001 {
+                    let s = d / (1.0 - (2.0 * l - 1.0).abs());
+                    let h = if (max - r).abs() < 0.0001 {
+                        ((g - b) / d + if g < b { 6.0 } else { 0.0 }) * 60.0
+                    } else if (max - g).abs() < 0.0001 {
+                        ((b - r) / d + 2.0) * 60.0
+                    } else {
+                        ((r - g) / d + 4.0) * 60.0
+                    };
+                    (h, s)
+                } else { (0.0, 0.0) };
+                let sat = (s * 0.44).clamp(0.16, 0.42);
+                let lum = 0.075f32;
+                let c = (1.0 - (2.0 * lum - 1.0).abs()) * sat;
+                let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+                let m = lum - c * 0.5;
+                let (rr, gg, bb) = if h < 60.0 { (c, x, 0.0) } else if h < 120.0 { (x, c, 0.0) }
+                    else if h < 180.0 { (0.0, c, x) } else if h < 240.0 { (0.0, x, c) }
+                    else if h < 300.0 { (x, 0.0, c) } else { (c, 0.0, x) };
+                (((rr + m) * 255.0) as u32, ((gg + m) * 255.0) as u32, ((bb + m) * 255.0) as u32)
+            } else { (12, 14, 19) }
+        } else { (12, 14, 19) };
+        let colorref = r | (g << 8) | (b << 16);
+        MAIN_BG_COLORREF.store(colorref, std::sync::atomic::Ordering::Relaxed);
+        unsafe {
+            let hwnd = HWND(window.hwnd() as *mut _);
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true);
+        }
+    }
+
+    unsafe extern "system" fn frameless_wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        unsafe {
+            match msg {
+                // Entire window is client area — eliminates classic Win32 title bar & frame permanently!
+                WM_NCCALCSIZE if wparam.0 != 0 => return LRESULT(0),
+                // Never paint the classic Windows non-client title bar / border during startup, resize, maximize, or exit!
+                WM_NCPAINT => return LRESULT(0),
+                // Suppress classic title bar repaint on focus/deactivate/close!
+                WM_NCACTIVATE => return LRESULT(1),
+                // Paint MAIN window background ONLY (never affects overlay windows!) — makes pinned top-bar strip seamless!
+                WM_ERASEBKGND => {
+                    let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut _);
+                    let mut rc = RECT::default();
+                    if GetClientRect(hwnd, &mut rc).is_ok() {
+                        let cr = COLORREF(MAIN_BG_COLORREF.load(std::sync::atomic::Ordering::Relaxed));
+                        let brush = CreateSolidBrush(cr);
+                        let _ = FillRect(hdc, &rc, brush);
+                        let _ = DeleteObject(brush.into());
+                    }
+                    return LRESULT(1);
+                }
+                _ => {}
+            }
+            let prev = ORIG_WNDPROC.load(std::sync::atomic::Ordering::Relaxed);
+            if prev != 0 {
+                let proc: WNDPROC = Some(std::mem::transmute(prev));
+                CallWindowProcW(proc, hwnd, msg, wparam, lparam)
+            } else {
+                LRESULT(0)
+            }
+        }
+    }
+
+    /// Permanently strips WS_CAPTION and subclasses non-client paint messages so Windows NEVER draws a classic title bar!
+    pub fn install_frameless_subclass(window: &Window) {
+        unsafe {
+            let hwnd = HWND(window.hwnd() as *mut _);
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let new_style = style & !(WS_CAPTION.0 as isize);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
+            let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, frameless_wndproc as *const () as isize);
+            if prev != 0 && ORIG_WNDPROC.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+                ORIG_WNDPROC.store(prev, std::sync::atomic::Ordering::Relaxed);
+            }
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
 
     /// Apple-style generous rounded corners (~18px logical radius) when unmaximized, crisp square when maximized!
     pub fn set_window_corners(window: &Window, rounded: bool) {
@@ -1018,6 +1195,19 @@ mod win_webview {
         }
     }
 
+    pub fn set_overlay_topmost(overlay: &Window, topmost: bool) {
+        unsafe {
+            let hwnd = HWND(overlay.hwnd() as *mut _);
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let target_ex = ex | (WS_EX_NOACTIVATE.0 as isize);
+            if target_ex != ex {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, target_ex);
+            }
+            let z = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+            let _ = SetWindowPos(hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+
     pub fn cursor_in_app(main_win: &Window, overlays: &[&Window]) -> Option<(f64, f64)> {
         unsafe {
             let fg = GetForegroundWindow();
@@ -1040,7 +1230,63 @@ mod win_webview {
         }
     }
 
-    pub fn install_tab_hooks(webview: &WebView, tab_id: u64, adblock: Arc<AdBlocker>, proxy: EventLoopProxy<UserEvent>) {
+    fn show_save_file_dialog(suggested_path: &str, fallback_dir: &std::path::Path) -> Option<String> {
+        use std::os::windows::process::CommandExt;
+        let sp = std::path::Path::new(suggested_path);
+        let file_name = sp
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("download");
+        let init_dir = if fallback_dir.is_dir() {
+            fallback_dir.to_string_lossy().to_string()
+        } else {
+            sp.parent()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default()
+        };
+        let ext = sp
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        let filter = if !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+            format!("{} files (*.{})|*.{}|All files (*.*)|*.*", ext.to_ascii_uppercase(), ext, ext)
+        } else {
+            "All files (*.*)|*.*".to_string()
+        };
+        let fn_esc = file_name.replace('\'', "''");
+        let dir_esc = init_dir.replace('\'', "''");
+        let flt_esc = filter.replace('\'', "''");
+        let ps = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; \
+             $owner = New-Object System.Windows.Forms.Form; $owner.TopMost = $true; \
+             $f = New-Object System.Windows.Forms.SaveFileDialog; \
+             $f.Title = 'Save Download — Sequoia'; \
+             $f.FileName = '{fn_esc}'; \
+             if (Test-Path '{dir_esc}') {{ $f.InitialDirectory = '{dir_esc}' }}; \
+             $f.Filter = '{flt_esc}'; \
+             $f.OverwritePrompt = $true; \
+             $f.RestoreDirectory = $true; \
+             if ($f.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::Out.Write($f.FileName) }}; \
+             $owner.Dispose()"
+        );
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Sta", "-Command", &ps])
+            .creation_flags(0x0800_0000)
+            .output()
+            .ok()?;
+        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if chosen.is_empty() { None } else { Some(chosen) }
+    }
+
+    pub fn install_tab_hooks(
+        webview: &WebView,
+        tab_id: u64,
+        adblock: Arc<AdBlocker>,
+        downloader: Arc<crate::downloader::Downloader>,
+        proxy: EventLoopProxy<UserEvent>,
+    ) {
         let core = webview.webview();
         let env = webview.environment();
         unsafe {
@@ -1126,6 +1372,113 @@ mod win_webview {
                 })),
                 &mut nav_token,
             );
+
+            // Native Windows Explorer Save As dialog + live Download Manager progress (speed, ETA, bytes, history)!
+            if let Ok(core_4) = core.cast::<ICoreWebView2_4>() {
+                let mut dl_token = 0i64;
+                let dl_mgr = downloader.clone();
+                let proxy_dl = proxy.clone();
+                let _ = core_4.add_DownloadStarting(
+                    &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                        let Some(args) = args else { return Ok(()); };
+                        let mut path_ptr = PWSTR::null();
+                        let suggested = if args.ResultFilePath(&mut path_ptr).is_ok() {
+                            take_pwstr(path_ptr)
+                        } else {
+                            String::new()
+                        };
+                        let default_dir = dl_mgr.output_dir();
+                        match show_save_file_dialog(&suggested, &default_dir) {
+                            Some(chosen) => {
+                                let hs = HSTRING::from(chosen.as_str());
+                                let _ = args.SetResultFilePath(&hs);
+                                // Suppress Edge's built-in Downloads popup — Sequoia renders its own Apple-like popover!
+                                let _ = args.SetHandled(true);
+                                if let Ok(op) = args.DownloadOperation() {
+                                    let mut uri_ptr = PWSTR::null();
+                                    let dl_url = if op.Uri(&mut uri_ptr).is_ok() { take_pwstr(uri_ptr) } else { String::new() };
+                                    let mut total = 0i64;
+                                    let _ = op.TotalBytesToReceive(&mut total);
+                                    let dl_id = dl_mgr.register_browser_download(&dl_url, &chosen, total.max(0) as u64);
+                                    let _ = proxy_dl.send_event(UserEvent::DownloadPopupShow);
+                                    let _ = proxy_dl.send_event(UserEvent::DownloaderUpdate);
+
+                                    let started = std::time::Instant::now();
+                                    let last_emit = Arc::new(std::sync::Mutex::new(std::time::Instant::now()));
+                                    let dl_p = dl_mgr.clone();
+                                    let p_prog = proxy_dl.clone();
+                                    let le = last_emit.clone();
+                                    let mut br_tok = 0i64;
+                                    let _ = op.add_BytesReceivedChanged(
+                                        &BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
+                                            let Some(op) = op else { return Ok(()); };
+                                            if dl_p.is_cancel_requested(dl_id) {
+                                                let _ = op.Cancel();
+                                                return Ok(());
+                                            }
+                                            let mut got = 0i64;
+                                            let mut tot = 0i64;
+                                            let _ = op.BytesReceived(&mut got);
+                                            let _ = op.TotalBytesToReceive(&mut tot);
+                                            let got_u = got.max(0) as u64;
+                                            let tot_u = tot.max(0) as u64;
+                                            let elapsed = started.elapsed().as_secs_f64().max(0.1);
+                                            let spd = (got_u as f64 / elapsed) as u64;
+                                            let eta = if tot_u > got_u && spd > 0 {
+                                                Some((tot_u - got_u) / spd)
+                                            } else {
+                                                None
+                                            };
+                                            dl_p.update_browser_download(dl_id, got_u, tot_u, spd, eta);
+                                            if let Ok(mut last) = le.lock() {
+                                                if last.elapsed().as_millis() >= 200 {
+                                                    *last = std::time::Instant::now();
+                                                    let _ = p_prog.send_event(UserEvent::DownloaderUpdate);
+                                                }
+                                            }
+                                            Ok(())
+                                        })),
+                                        &mut br_tok,
+                                    );
+
+                                    let dl_s = dl_mgr.clone();
+                                    let p_state = proxy_dl.clone();
+                                    let chosen_end = chosen.clone();
+                                    let mut st_tok = 0i64;
+                                    let _ = op.add_StateChanged(
+                                        &StateChangedEventHandler::create(Box::new(move |op, _| {
+                                            let Some(op) = op else { return Ok(()); };
+                                            let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+                                            if op.State(&mut state).is_ok() && state != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+                                                let ok = state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED;
+                                                let mut got = 0i64;
+                                                let _ = op.BytesReceived(&mut got);
+                                                let mut fp_ptr = PWSTR::null();
+                                                let fp = if op.ResultFilePath(&mut fp_ptr).is_ok() {
+                                                    let s = take_pwstr(fp_ptr);
+                                                    if s.is_empty() { chosen_end.clone() } else { s }
+                                                } else {
+                                                    chosen_end.clone()
+                                                };
+                                                let fsize = std::fs::metadata(&fp).map(|m| m.len()).unwrap_or(got.max(0) as u64);
+                                                dl_s.finish_browser_download(dl_id, &fp, fsize, ok, if ok { "" } else { "Download cancelled or failed." });
+                                                let _ = p_state.send_event(UserEvent::DownloaderUpdate);
+                                            }
+                                            Ok(())
+                                        })),
+                                        &mut st_tok,
+                                    );
+                                }
+                            }
+                            None => {
+                                let _ = args.SetCancel(true);
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut dl_token,
+                );
+            }
         }
     }
 
@@ -1203,10 +1556,13 @@ mod win_webview {
     use tao::event_loop::EventLoopProxy;
     use tao::window::Window;
     use wry::WebView;
+    pub fn install_frameless_subclass(_w: &Window) {}
+    pub fn set_main_bg_hex(_w: &Window, _hex: &str) {}
     pub fn cursor_on_window_edge(_main_win: &Window, _dir: &str) -> bool { true }
     pub fn set_window_corners(_w: &Window, _rounded: bool) {}
+    pub fn set_overlay_topmost(_w: &Window, _topmost: bool) {}
     pub fn cursor_in_app(_w: &Window, _o: &[&Window]) -> Option<(f64, f64)> { None }
-    pub fn install_tab_hooks(_w: &WebView, _id: u64, _ab: Arc<AdBlocker>, _p: EventLoopProxy<UserEvent>) {}
+    pub fn install_tab_hooks(_w: &WebView, _id: u64, _ab: Arc<AdBlocker>, _dl: Arc<crate::downloader::Downloader>, _p: EventLoopProxy<UserEvent>) {}
     pub fn add_browser_extension(_w: &WebView, _path: &std::path::Path) {}
     pub fn open_extension_popup_live(_w: &WebView, _name_hint: String, _popup_path: String, _p: EventLoopProxy<UserEvent>) {}
     pub fn go_back(_w: &WebView) {}
@@ -1214,6 +1570,20 @@ mod win_webview {
     pub fn reload(w: &WebView) { let _ = w.evaluate_script("location.reload();"); }
     pub fn stop(w: &WebView) { let _ = w.evaluate_script("window.stop();"); }
     pub fn nav_state(w: &WebView) -> (String, bool, bool) { (w.url().unwrap_or_default(), false, false) }
+}
+
+fn is_downloadable_file_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    if lower.contains("/releases/download/") {
+        return true;
+    }
+    let clean = lower.split('?').next().unwrap_or(&lower).split('#').next().unwrap_or(&lower);
+    const DL_EXTS: &[&str] = &[
+        ".exe", ".msi", ".msix", ".appx", ".dmg", ".pkg", ".zip", ".rar", ".7z",
+        ".tar", ".gz", ".tgz", ".bz2", ".xz", ".iso", ".apk", ".xapk", ".pdf",
+        ".deb", ".rpm", ".appimage", ".cab", ".jar", ".whl",
+    ];
+    DL_EXTS.iter().any(|ext| clean.ends_with(ext))
 }
 
 fn serve_wallpaper_or_html(path: &str, html: &'static str, media: &Arc<Mutex<MediaAssets>>) -> Response<std::borrow::Cow<'static, [u8]>> {
@@ -1277,11 +1647,12 @@ fn build_tab(
     let theme = if storage.data.dark_mode_sites { Theme::Dark } else { Theme::Auto };
     let (w, h) = window_logical_size(window);
     let (content_x, content_w, _, _) = content_bounds(w, storage);
+    let top_y = content_top_y(storage, false);
 
     let dark_init_script = dark_config_from_storage(storage).build_init_script();
     let volume_init_script = volume_config_from_storage(storage).build_init_script();
     let mut builder = WebViewBuilder::new_with_web_context(web_context)
-        .with_bounds(rect(content_x, 0.0, content_w.max(100.0), h))
+        .with_bounds(rect(content_x, top_y, content_w.max(100.0), (h - top_y).max(100.0)))
         .with_background_color((12, 14, 19, 255))
         .with_theme(theme)
         .with_initialization_script(ui::CONTENT_INIT_SCRIPT)
@@ -1355,7 +1726,7 @@ fn build_tab(
         })
         .with_ipc_handler(move |req| {
             if let Ok(msg) = serde_json::from_str::<ContentMsg>(req.body()) {
-                let _ = proxy_ipc.send_event(UserEvent::Content(msg));
+                let _ = proxy_ipc.send_event(UserEvent::Content(tab_id, msg));
             }
         })
         .with_document_title_changed_handler(move |title| {
@@ -1372,6 +1743,11 @@ fn build_tab(
                     let _ = proxy_popup_hit.send_event(UserEvent::BlockedHit(tab_id));
                     return wry::NewWindowResponse::Deny;
                 }
+                // Direct app/file downloads on target="_blank" stay in current tab & trigger Save As Explorer dialog!
+                if is_downloadable_file_url(&url) {
+                    let _ = proxy_new_win.send_event(UserEvent::TriggerFileDownload(tab_id, url));
+                    return wry::NewWindowResponse::Deny;
+                }
                 let _ = proxy_new_win.send_event(UserEvent::NewWindow(url));
             }
             wry::NewWindowResponse::Deny
@@ -1381,7 +1757,7 @@ fn build_tab(
         .expect("Failed to create tab webview");
 
     adblock.set_tab_host(tab_id, initial_url);
-    win_webview::install_tab_hooks(&webview, tab_id, adblock, proxy);
+    win_webview::install_tab_hooks(&webview, tab_id, adblock, downloader, proxy);
 
     Tab {
         id: tab_id, webview,
@@ -1462,6 +1838,8 @@ fn main() {
         win_builder = win_builder.with_undecorated_shadow(false);
     }
     let window = win_builder.build(&event_loop).expect("Failed to create window");
+    win_webview::install_frameless_subclass(&window);
+    win_webview::set_main_bg_hex(&window, &storage.data.theme_color);
     win_webview::set_window_corners(&window, true);
 
     let mut web_context = WebContext::new(Some(storage.data_dir.join("profile")));
@@ -1487,7 +1865,36 @@ fn main() {
     let topbar_win = create_overlay_window(&event_loop, &window, 600.0, TOPBAR_COMPACT_H);
     let winctl_win = create_overlay_window(&event_loop, &window, WINCTL_WIN_W, WINCTL_WIN_H);
     let menu_win = create_overlay_window(&event_loop, &window, MENU_WIN_W, MENU_WIN_H);
+    let dl_win = create_overlay_window(&event_loop, &window, DL_WIN_W, DL_WIN_H);
+    let fs_exit_win = create_overlay_window(&event_loop, &window, FS_EXIT_WIN_W, FS_EXIT_WIN_H);
     let panel_win = create_overlay_window(&event_loop, &window, MODAL_MAX_W, MODAL_MAX_H);
+
+    let fs_exit_proxy = proxy.clone();
+    let fs_exit_wv = WebViewBuilder::new_with_web_context(&mut ui_context)
+        .with_transparent(true)
+        .with_theme(Theme::Dark)
+        .with_html(ui::FS_EXIT_HTML)
+        .with_ipc_handler(move |req| {
+            if let Ok(msg) = serde_json::from_str::<FsExitMsg>(req.body()) {
+                let _ = fs_exit_proxy.send_event(UserEvent::FsExit(msg));
+            }
+        })
+        .build(&fs_exit_win)
+        .expect("Failed to create Fullscreen exit overlay");
+
+    let dl_proxy = proxy.clone();
+    let dl_wv = WebViewBuilder::new_with_web_context(&mut ui_context)
+        .with_transparent(true)
+        .with_theme(Theme::Dark)
+        .with_html(ui::DOWNLOAD_POPUP_HTML)
+        .with_ipc_handler(move |req| {
+            if let Ok(msg) = serde_json::from_str::<DlPopupMsg>(req.body()) {
+                let _ = dl_proxy.send_event(UserEvent::DlPopup(msg));
+            }
+        })
+        .build(&dl_win)
+        .expect("Failed to create Downloads popover");
+    let mut dl_open = false;
 
     let panel_proxy = proxy.clone();
     let panel_media = media.clone();
@@ -1562,6 +1969,9 @@ fn main() {
     let mut winctl_hide_at: Option<Instant> = None;
     let mut menu_open = false;
     let mut is_fullscreen = false;
+    let mut fs_exit_visible = false;
+    let mut fs_exit_open_sent = false;
+    let mut fs_exit_hide_at: Option<Instant> = None;
 
     let mut suggest_req_id: u64 = 0;
     let mut current_suggestions: Vec<Suggestion> = Vec::new();
@@ -1620,8 +2030,8 @@ fn main() {
     };
 
     layout_all(
-        &window, &sidebar_win, &topbar_win, &winctl_win, &winctl, &menu_win, &panel_win,
-        &tabs, active_tab_id, open_panel, panel_offset, &storage, sidebar_open_sent, false, 0.0, false, false, false,
+        &window, &sidebar_win, &topbar_win, &winctl_win, &winctl, &menu_win, &dl_win, &panel_win,
+        &tabs, active_tab_id, open_panel, panel_offset, &storage, sidebar_open_sent, false, 0.0, false, false, false, false,
     );
     sync_chrome_views(&sidebar, &topbar, &menu, &winctl, &updater, &tabs, &tab_order, active_tab_id, &storage, &adblock, open_panel);
 
@@ -1646,6 +2056,9 @@ fn main() {
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id == window.id() => {
                 // Hide main & all owned overlay windows instantly so Windows/DWM never flashes a bare title bar during WebView2 teardown!
                 menu_win.set_visible(false);
+                dl_win.set_visible(false);
+                win_webview::set_overlay_topmost(&fs_exit_win, false);
+                fs_exit_win.set_visible(false);
                 panel_win.set_visible(false);
                 winctl_win.set_visible(false);
                 topbar_win.set_visible(false);
@@ -1683,9 +2096,31 @@ fn main() {
             Event::NewEvents(_) | Event::MainEventsCleared => {}
             Event::UserEvent(user_event) => {
                 match user_event {
+                    UserEvent::FsExit(FsExitMsg::Exit) => {
+                        let _ = proxy.send_event(UserEvent::FullScreenChanged(false));
+                    }
                     UserEvent::FullScreenChanged(fs) => {
                         is_fullscreen = fs;
+                        if !fs {
+                            fs_exit_visible = false;
+                            fs_exit_open_sent = false;
+                            fs_exit_hide_at = None;
+                            win_webview::set_overlay_topmost(&fs_exit_win, false);
+                            fs_exit_win.set_visible(false);
+                            let _ = fs_exit_wv.evaluate_script("window.__FS_EXIT_SET_OPEN__ && window.__FS_EXIT_SET_OPEN__(false);");
+                        }
                         window.set_fullscreen(if fs { Some(Fullscreen::Borderless(None)) } else { None });
+                        if let Some(tab) = tabs.get(&active_tab_id) {
+                            let script = if fs {
+                                "window.__SQ_SET_FS__ && window.__SQ_SET_FS__(true);".to_string()
+                            } else {
+                                "window.__SQ_SET_FS__ && window.__SQ_SET_FS__(false);\
+                                 try { if (document.fullscreenElement) document.exitFullscreen(); } catch (_) {}\
+                                 try { if (document.webkitFullscreenElement && document.webkitExitFullscreen) document.webkitExitFullscreen(); } catch (_) {}"
+                                    .to_string()
+                            };
+                            let _ = tab.webview.evaluate_script(&script);
+                        }
                         need_layout = true;
                     }
                     UserEvent::ImportHtmlPicked(path) => {
@@ -1717,8 +2152,41 @@ fn main() {
                         need_chrome = true;
                         if open_panel == Some(SidePanel::Updates) { need_panel = true; }
                     }
+                    UserEvent::DownloadPopupShow => {
+                        dl_open = true;
+                        menu_open = false;
+                        need_layout = true;
+                    }
+                    UserEvent::DlPopup(msg) => match msg {
+                        DlPopupMsg::Close => { dl_open = false; need_layout = true; }
+                        DlPopupMsg::OpenAll => {
+                            dl_open = false;
+                            open_panel = Some(SidePanel::Downloads);
+                            need_layout = true; need_panel = true;
+                        }
+                        DlPopupMsg::OpenDir => { downloader.open_downloads_folder(); }
+                        DlPopupMsg::OpenFile { path } => { downloader::Downloader::open_file(&path); }
+                        DlPopupMsg::CancelOrRemove { id } => {
+                            if !downloader.request_cancel(id) {
+                                downloader.remove_item(id);
+                            }
+                            let _ = proxy.send_event(UserEvent::DownloaderUpdate);
+                        }
+                    },
                     UserEvent::DownloaderUpdate => {
-                        if open_panel == Some(SidePanel::Extensions) { need_panel = true; }
+                        if matches!(open_panel, Some(SidePanel::Extensions) | Some(SidePanel::Downloads)) || open_panel.is_some() {
+                            need_panel = true;
+                        }
+                        let snap = downloader.snapshot();
+                        let accent = effective_accent_hex(&storage);
+                        let payload = serde_json::json!({
+                            "theme_color": storage.data.theme_color,
+                            "accent_color": accent,
+                            "items": snap.items,
+                        });
+                        if let Ok(json) = serde_json::to_string(&payload) {
+                            let _ = dl_wv.evaluate_script(&format!("window.__DL_SYNC__ && window.__DL_SYNC__({json});"));
+                        }
                         let list = cached_extensions.lock().map(|g| g.clone()).unwrap_or_default();
                         sync_open_ext_pages(&tabs, &adblock, &downloader, &storage, &extensions_dir, &list);
                     }
@@ -1758,6 +2226,9 @@ fn main() {
                         WinctlMsg::WindowClose => {
                             // Hide main & all owned overlay windows instantly so Windows/DWM never flashes a bare title bar during WebView2 teardown!
                             menu_win.set_visible(false);
+                            dl_win.set_visible(false);
+                            win_webview::set_overlay_topmost(&fs_exit_win, false);
+                            fs_exit_win.set_visible(false);
                             panel_win.set_visible(false);
                             winctl_win.set_visible(false);
                             topbar_win.set_visible(false);
@@ -1783,6 +2254,7 @@ fn main() {
                             match name.as_str() {
                                 "bookmarks" => { open_panel = Some(SidePanel::Bookmarks); need_panel = true; }
                                 "history" => { open_panel = Some(SidePanel::History); need_panel = true; }
+                                "downloads" => { open_panel = Some(SidePanel::Downloads); need_panel = true; }
                                 "adblock" => { open_panel = Some(SidePanel::Adblock); need_panel = true; }
                                 "extensions" => { open_panel = Some(SidePanel::Extensions); need_panel = true; }
                                 "extensions_page" => {
@@ -1883,17 +2355,28 @@ fn main() {
                         }
                         SidebarMsg::CloseTab { id } => {
                             if let Some(pos) = tab_order.iter().position(|&t| t == id) {
-                                tab_order.remove(pos); tabs.remove(&id); adblock.remove_tab(id);
-                                if tab_order.is_empty() {
+                                // When closing the LAST tab, build the replacement New Tab BEFORE dropping the old WebView
+                                // so web_context & the rustbrowser:// custom protocol handler stay alive (zero black wallpaper!)
+                                if tab_order.len() == 1 {
                                     let nid = next_tab_id; next_tab_id += 1;
                                     let tab = build_tab(
                                         &window, &mut web_context, nid, NEWTAB_URL,
                                         adblock.clone(), downloader.clone(), newtab_data.clone(), media.clone(), &extensions_dir,
                                         cached_extensions.clone(), &storage, proxy.clone(),
                                     );
-                                    tabs.insert(nid, tab); tab_order.push(nid); active_tab_id = nid;
-                                } else if active_tab_id == id {
-                                    active_tab_id = tab_order[pos.min(tab_order.len() - 1)];
+                                    tabs.insert(nid, tab);
+                                    tab_order.push(nid);
+                                    active_tab_id = nid;
+                                    tab_order.remove(pos);
+                                    tabs.remove(&id);
+                                    adblock.remove_tab(id);
+                                } else {
+                                    tab_order.remove(pos);
+                                    tabs.remove(&id);
+                                    adblock.remove_tab(id);
+                                    if active_tab_id == id {
+                                        active_tab_id = tab_order[pos.min(tab_order.len() - 1)];
+                                    }
                                 }
                                 need_layout = true; need_chrome = true; need_panel = true;
                             }
@@ -2148,6 +2631,7 @@ fn main() {
                             };
                             storage.data.theme_color = clean;
                             let _ = storage.save();
+                            win_webview::set_main_bg_hex(&window, &storage.data.theme_color);
                             let (v, custom) = media.lock().map(|g| (g.wp_version, g.has_custom_wp)).unwrap_or((0, false));
                             refresh_newtab_shared(&storage, &newtab_data, custom);
                             sync_open_newtabs(&tabs, &storage, v, custom);
@@ -2426,6 +2910,10 @@ fn main() {
                             }
                         }
                         PanelMsg::OpenDownloadsDir => downloader.open_downloads_folder(),
+                        PanelMsg::OpenDownloadFile { path } => downloader::Downloader::open_file(&path),
+                        PanelMsg::RevealDownloadFile { path } => downloader::Downloader::reveal_in_folder(&path),
+                        PanelMsg::RemoveDownloadItem { id } => { downloader.remove_item(id); need_panel = true; }
+                        PanelMsg::ClearDownloadHistory => { downloader.clear_history(); need_panel = true; }
                         PanelMsg::PickDownloadDir => {
                             let p = proxy.clone();
                             std::thread::spawn(move || {
@@ -2482,87 +2970,114 @@ fn main() {
                             need_layout = true; need_chrome = true;
                         }
                     },
-                    UserEvent::Content(msg) => match msg {
-                        ContentMsg::NewTab => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::NewTab)); }
-                        ContentMsg::CloseActiveTab => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::CloseTab { id: active_tab_id })); }
-                        ContentMsg::FocusAddress => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::ShowTopbarFocus)); }
-                        ContentMsg::ToggleSidebar => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::ToggleSidebar)); }
-                        ContentMsg::Reload => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::Reload)); }
-                        ContentMsg::GoBack => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::GoBack)); }
-                        ContentMsg::GoForward => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::GoForward)); }
-                        ContentMsg::ToggleBookmark => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::ToggleBookmark)); }
-                        ContentMsg::TogglePanel { panel } => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::TogglePanel { panel })); }
-                        ContentMsg::RemoveHomeShortcut { url } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::RemoveHomeShortcut { url })); }
-                        ContentMsg::SetAdblockEnabled { enabled } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetAdblockEnabled { enabled })); }
-                        ContentMsg::SetDarkModeSites { enabled } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetDarkModeSites { enabled })); }
-                        ContentMsg::SetVolumeBooster { enabled, boost, limiter } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetVolumeBooster { enabled, boost, limiter })); }
-                        ContentMsg::SetThemeColor { color } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetThemeColor { color })); }
-                        ContentMsg::SetSidebarSide { side } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetSidebarSide { side })); }
-                        ContentMsg::SetSearchEngine { engine } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetSearchEngine { engine })); }
-                        ContentMsg::SetClock24h { enabled } => {
-                            storage.data.home_config.clock_24h = enabled;
-                            let _ = storage.save();
-                            let custom = media.lock().map(|g| g.has_custom_wp).unwrap_or(false);
-                            refresh_newtab_shared(&storage, &newtab_data, custom);
-                            need_panel = true;
-                        }
-                        ContentMsg::CompleteOnboarding => {
-                            storage.data.onboarding_done = true;
-                            let _ = storage.save();
-                            if let Some(tab) = tabs.get(&active_tab_id) {
-                                let _ = tab.webview.load_url(NEWTAB_URL);
-                            }
-                            need_chrome = true;
-                        }
-                        ContentMsg::InstallDlTools => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::InstallDlTools)); }
-                        ContentMsg::DownloadMedia { url, mode, fallback_url, referer, desired_ext } => {
-                            let _ = proxy.send_event(UserEvent::Panel(PanelMsg::DownloadMedia { url, mode, fallback_url, referer, desired_ext }));
-                        }
-                        ContentMsg::ShieldBlocked { host } => {
-                            let _ = proxy.send_event(UserEvent::Panel(PanelMsg::ShieldBlocked { host }));
-                        }
-                        ContentMsg::InstallCwsExtension { id, slug } => {
-                            let _ = proxy.send_event(UserEvent::Panel(PanelMsg::InstallCwsExtension { id, slug }));
-                        }
-                        ContentMsg::OpenExtensionPopup { folder } => {
-                            let _ = proxy.send_event(UserEvent::Panel(PanelMsg::OpenExtensionPopup { folder }));
-                        }
-                        ContentMsg::UninstallExtension { folder } => {
-                            let _ = proxy.send_event(UserEvent::Panel(PanelMsg::UninstallExtension { folder }));
-                        }
-                        ContentMsg::OpenDownloadsDir => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::OpenDownloadsDir)); }
-                        ContentMsg::PickDownloadDir => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::PickDownloadDir)); }
-                        ContentMsg::ResetDownloadDir => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::ResetDownloadDir)); }
-                        ContentMsg::OpenExtensionsDir => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::OpenExtensionsDir)); }
-                        ContentMsg::RefreshExtensions => {
-                            let fresh = list_unpacked_extensions(&extensions_dir);
-                            if let Ok(mut g) = cached_extensions.lock() { *g = fresh.clone(); }
-                            sync_open_ext_pages(&tabs, &adblock, &downloader, &storage, &extensions_dir, &fresh);
-                            need_panel = true;
-                        }
-                        ContentMsg::OpenUrlNewTab { url } => { let _ = proxy.send_event(UserEvent::NewWindow(url)); }
-                        ContentMsg::ResizeWindow { dir } => {
-                            if !window.is_maximized() && !is_fullscreen && win_webview::cursor_on_window_edge(&window, &dir) {
-                                let rd = match dir.as_str() {
-                                    "East" => Some(ResizeDirection::East),
-                                    "West" => Some(ResizeDirection::West),
-                                    "North" => Some(ResizeDirection::North),
-                                    "South" => Some(ResizeDirection::South),
-                                    "NorthEast" => Some(ResizeDirection::NorthEast),
-                                    "NorthWest" => Some(ResizeDirection::NorthWest),
-                                    "SouthEast" => Some(ResizeDirection::SouthEast),
-                                    "SouthWest" => Some(ResizeDirection::SouthWest),
-                                    _ => None,
-                                };
-                                if let Some(d) = rd {
-                                    let _ = window.drag_resize_window(d);
+                    UserEvent::Content(sender_tab_id, msg) => {
+                        // Security boundary: ONLY Sequoia's internal pages (rustbrowser.localhost) may run privileged settings/extension/folder IPC!
+                        let is_internal = tabs
+                            .get(&sender_tab_id)
+                            .map(|t| t.url.starts_with("http://rustbrowser.localhost/") || t.url.starts_with("rustbrowser://"))
+                            .unwrap_or(false);
+                        match msg {
+                            ContentMsg::NewTab => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::NewTab)); }
+                            ContentMsg::CloseActiveTab => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::CloseTab { id: active_tab_id })); }
+                            ContentMsg::FocusAddress => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::ShowTopbarFocus)); }
+                            ContentMsg::ToggleSidebar => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::ToggleSidebar)); }
+                            ContentMsg::Reload => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::Reload)); }
+                            ContentMsg::GoBack => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::GoBack)); }
+                            ContentMsg::GoForward => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::GoForward)); }
+                            ContentMsg::ToggleBookmark => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::ToggleBookmark)); }
+                            ContentMsg::TogglePanel { panel } => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::TogglePanel { panel })); }
+                            ContentMsg::ResizeWindow { dir } => {
+                                if !window.is_maximized() && !is_fullscreen && win_webview::cursor_on_window_edge(&window, &dir) {
+                                    let rd = match dir.as_str() {
+                                        "East" => Some(ResizeDirection::East),
+                                        "West" => Some(ResizeDirection::West),
+                                        "North" => Some(ResizeDirection::North),
+                                        "South" => Some(ResizeDirection::South),
+                                        "NorthEast" => Some(ResizeDirection::NorthEast),
+                                        "NorthWest" => Some(ResizeDirection::NorthWest),
+                                        "SouthEast" => Some(ResizeDirection::SouthEast),
+                                        "SouthWest" => Some(ResizeDirection::SouthWest),
+                                        _ => None,
+                                    };
+                                    if let Some(d) = rd {
+                                        let _ = window.drag_resize_window(d);
+                                    }
                                 }
                             }
+                            ContentMsg::CycleTab { forward } => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::CycleTab { forward })); }
+                            ContentMsg::SwitchTabIndex { index } => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::SwitchTabIndex { index })); }
+                            ContentMsg::ClosePanel => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::ClosePanel)); }
+                            ContentMsg::ExitFullscreen => {
+                                let _ = proxy.send_event(UserEvent::FullScreenChanged(false));
+                            }
+                            ContentMsg::ShieldBlocked { host } => {
+                                let _ = proxy.send_event(UserEvent::Panel(PanelMsg::ShieldBlocked { host }));
+                            }
+                            ContentMsg::DownloadMedia { url, mode, fallback_url, referer, desired_ext } => {
+                                if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("data:image/") {
+                                    let _ = proxy.send_event(UserEvent::Panel(PanelMsg::DownloadMedia { url, mode, fallback_url, referer, desired_ext }));
+                                }
+                            }
+                            other if is_internal => match other {
+                                ContentMsg::RemoveHomeShortcut { url } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::RemoveHomeShortcut { url })); }
+                                ContentMsg::SetAdblockEnabled { enabled } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetAdblockEnabled { enabled })); }
+                                ContentMsg::SetDarkModeSites { enabled } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetDarkModeSites { enabled })); }
+                                ContentMsg::SetVolumeBooster { enabled, boost, limiter } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetVolumeBooster { enabled, boost, limiter })); }
+                                ContentMsg::SetThemeColor { color } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetThemeColor { color })); }
+                                ContentMsg::SetSidebarSide { side } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetSidebarSide { side })); }
+                                ContentMsg::SetSearchEngine { engine } => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::SetSearchEngine { engine })); }
+                                ContentMsg::SetClock24h { enabled } => {
+                                    storage.data.home_config.clock_24h = enabled;
+                                    let _ = storage.save();
+                                    let custom = media.lock().map(|g| g.has_custom_wp).unwrap_or(false);
+                                    refresh_newtab_shared(&storage, &newtab_data, custom);
+                                    need_panel = true;
+                                }
+                                ContentMsg::CompleteOnboarding => {
+                                    storage.data.onboarding_done = true;
+                                    let _ = storage.save();
+                                    if let Some(tab) = tabs.get(&active_tab_id) {
+                                        let _ = tab.webview.load_url(NEWTAB_URL);
+                                    }
+                                    need_chrome = true;
+                                }
+                                ContentMsg::InstallDlTools => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::InstallDlTools)); }
+                                ContentMsg::InstallCwsExtension { id, slug } => {
+                                    let _ = proxy.send_event(UserEvent::Panel(PanelMsg::InstallCwsExtension { id, slug }));
+                                }
+                                ContentMsg::OpenExtensionPopup { folder } => {
+                                    let _ = proxy.send_event(UserEvent::Panel(PanelMsg::OpenExtensionPopup { folder }));
+                                }
+                                ContentMsg::UninstallExtension { folder } => {
+                                    let _ = proxy.send_event(UserEvent::Panel(PanelMsg::UninstallExtension { folder }));
+                                }
+                                ContentMsg::OpenDownloadsDir => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::OpenDownloadsDir)); }
+                                ContentMsg::PickDownloadDir => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::PickDownloadDir)); }
+                                ContentMsg::ResetDownloadDir => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::ResetDownloadDir)); }
+                                ContentMsg::OpenExtensionsDir => { let _ = proxy.send_event(UserEvent::Panel(PanelMsg::OpenExtensionsDir)); }
+                                ContentMsg::RefreshExtensions => {
+                                    let fresh = list_unpacked_extensions(&extensions_dir);
+                                    if let Ok(mut g) = cached_extensions.lock() { *g = fresh.clone(); }
+                                    sync_open_ext_pages(&tabs, &adblock, &downloader, &storage, &extensions_dir, &fresh);
+                                    need_panel = true;
+                                }
+                                ContentMsg::OpenUrlNewTab { url } => {
+                                    if url.starts_with("http://") || url.starts_with("https://") {
+                                        let _ = proxy.send_event(UserEvent::NewWindow(url));
+                                    }
+                                }
+                                _ => {}
+                            },
+                            _ => {}
                         }
-                        ContentMsg::CycleTab { forward } => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::CycleTab { forward })); }
-                        ContentMsg::SwitchTabIndex { index } => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::SwitchTabIndex { index })); }
-                        ContentMsg::ClosePanel => { let _ = proxy.send_event(UserEvent::Sidebar(SidebarMsg::ClosePanel)); }
                     },
+                    UserEvent::TriggerFileDownload(tab_id, url) => {
+                        if let Some(tab) = tabs.get(&tab_id) {
+                            let url_json = serde_json::to_string(&url).unwrap_or_else(|_| "\"\"".into());
+                            let js = format!("(function(u){{ try {{ const a = document.createElement('a'); a.href = u; a.download = ''; (document.body||document.documentElement).appendChild(a); a.click(); a.remove(); }} catch(_){{ location.href = u; }} }})({url_json});");
+                            let _ = tab.webview.evaluate_script(&js);
+                        }
+                    }
                     UserEvent::NewWindow(url) => {
                         let id = next_tab_id; next_tab_id += 1;
                         let tab = build_tab(
@@ -2599,13 +3114,17 @@ fn main() {
                         }
                     }
                     UserEvent::PageLoadFinished(tab_id, url) => {
+                        let mut sync_nt = false;
                         if let Some(t) = tabs.get_mut(&tab_id) {
                             let (src, back, fwd) = win_webview::nav_state(&t.webview);
                             let final_url = if !src.is_empty() { src } else { url };
                             t.url = final_url.clone(); t.is_loading = false;
                             t.can_go_back = back; t.can_go_forward = fwd;
                             adblock.set_tab_host(tab_id, &final_url);
-                            if is_newtab_url(&final_url) { t.title = "New Tab".to_string(); }
+                            if is_newtab_url(&final_url) {
+                                t.title = "New Tab".to_string();
+                                sync_nt = true;
+                            }
                             else if is_extensions_url(&final_url) { t.title = "Extensions".to_string(); }
                             else if is_welcome_url(&final_url) { t.title = "Welcome".to_string(); }
                             else { storage.record_history(&t.title, &final_url); }
@@ -2614,6 +3133,11 @@ fn main() {
                                 window.set_title(&wt);
                             }
                             need_chrome = true; need_layout = true;
+                        }
+                        if sync_nt {
+                            if let Ok(g) = media.lock() {
+                                sync_open_newtabs(&tabs, &storage, g.wp_version, g.has_custom_wp);
+                            }
                         }
                     }
                     UserEvent::HistoryChanged(tab_id) => {
@@ -2671,7 +3195,19 @@ fn main() {
         }
 
         // Native Win32 cursor hit-testing across main window + all overlay windows
-        if !sidebar_resizing && !is_fullscreen && !window.is_minimized() {
+        if is_fullscreen && !window.is_minimized() {
+            let overlays = [&fs_exit_win];
+            if let Some((cx, cy)) = win_webview::cursor_in_app(&window, &overlays) {
+                let (w, h) = window_logical_size(&window);
+                if cx >= 0.0 && cy >= 0.0 && cx <= w && cy <= h {
+                    let in_show = cy <= 56.0 && (cx - w * 0.5).abs() <= 190.0;
+                    let in_keep = cy <= 96.0 && (cx - w * 0.5).abs() <= 210.0;
+                    fs_exit_visible = in_show || (fs_exit_visible && in_keep);
+                } else {
+                    fs_exit_visible = false;
+                }
+            }
+        } else if !sidebar_resizing && !is_fullscreen && !window.is_minimized() {
             let overlays = [&sidebar_win, &topbar_win, &winctl_win, &menu_win, &panel_win];
             if let Some((cx, cy)) = win_webview::cursor_in_app(&window, &overlays) {
                 let (w, h) = window_logical_size(&window);
@@ -2708,6 +3244,33 @@ fn main() {
 
         // Smooth CSS-driven open/close with delayed hide so OUT animations finish cleanly!
         let now = Instant::now();
+        let fs_exit_want = is_fullscreen && fs_exit_visible && !window.is_minimized();
+        if fs_exit_want != fs_exit_open_sent {
+            fs_exit_open_sent = fs_exit_want;
+            let red = storage.data.reduced_motion;
+            if fs_exit_want {
+                fs_exit_hide_at = None;
+                let (w, _) = window_logical_size(&window);
+                place_overlay(&window, &fs_exit_win, ((w - FS_EXIT_WIN_W) * 0.5).max(0.0), 0.0, FS_EXIT_WIN_W, FS_EXIT_WIN_H);
+                win_webview::set_overlay_topmost(&fs_exit_win, true);
+                fs_exit_win.set_visible(true);
+                let _ = fs_exit_wv.evaluate_script(&format!(
+                    "window.__FS_EXIT_REDUCED__ && window.__FS_EXIT_REDUCED__({red});\
+                     window.__FS_EXIT_SET_OPEN__ && window.__FS_EXIT_SET_OPEN__(true);"
+                ));
+            } else {
+                let wait_ms = if red { 0 } else { 250 };
+                fs_exit_hide_at = Some(now + Duration::from_millis(wait_ms));
+                let _ = fs_exit_wv.evaluate_script("window.__FS_EXIT_SET_OPEN__ && window.__FS_EXIT_SET_OPEN__(false);");
+            }
+        }
+        if let Some(deadline) = fs_exit_hide_at {
+            if now >= deadline {
+                fs_exit_hide_at = None;
+                win_webview::set_overlay_topmost(&fs_exit_win, false);
+                fs_exit_win.set_visible(false);
+            }
+        }
         let topbar_want = (storage.data.pin_chrome || topbar_visible || topbar_focused) && !is_fullscreen;
         if topbar_want != topbar_open_sent {
             topbar_open_sent = topbar_want;
@@ -2812,10 +3375,22 @@ fn main() {
 
         if need_layout || dd_moved {
             layout_all(
-                &window, &sidebar_win, &topbar_win, &winctl_win, &winctl, &menu_win, &panel_win,
+                &window, &sidebar_win, &topbar_win, &winctl_win, &winctl, &menu_win, &dl_win, &panel_win,
                 &tabs, active_tab_id, open_panel, panel_offset, &storage,
-                sidebar_shown, topbar_shown, dropdown_win_h, winctl_shown, menu_open, is_fullscreen,
+                sidebar_shown, topbar_shown, dropdown_win_h, winctl_shown, menu_open, dl_open, is_fullscreen,
             );
+        }
+        if dl_open && need_layout {
+            let snap = downloader.snapshot();
+            let accent = effective_accent_hex(&storage);
+            let payload = serde_json::json!({
+                "theme_color": storage.data.theme_color,
+                "accent_color": accent,
+                "items": snap.items,
+            });
+            if let Ok(json) = serde_json::to_string(&payload) {
+                let _ = dl_wv.evaluate_script(&format!("window.__DL_SYNC__ && window.__DL_SYNC__({json});"));
+            }
         }
         if need_chrome {
             sync_chrome_views(&sidebar, &topbar, &menu, &winctl, &updater, &tabs, &tab_order, active_tab_id, &storage, &adblock, open_panel);

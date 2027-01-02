@@ -13,16 +13,48 @@ pub enum DownloadMode {
     Direct,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DownloadItem {
     pub id: u64,
     pub url: String,
     pub mode: DownloadMode,
+    pub kind: String,
+    pub file_name: String,
+    pub file_path: String,
     pub status: String,
     pub progress: f32,
+    pub bytes_received: u64,
+    pub total_bytes: u64,
+    pub speed_bps: u64,
+    pub eta_secs: Option<u64>,
+    pub timestamp: u64,
     pub done: bool,
     pub failed: bool,
     pub output_dir: String,
+}
+
+impl Default for DownloadItem {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            url: String::new(),
+            mode: DownloadMode::Direct,
+            kind: "file".to_string(),
+            file_name: String::new(),
+            file_path: String::new(),
+            status: String::new(),
+            progress: 0.0,
+            bytes_received: 0,
+            total_bytes: 0,
+            speed_bps: 0,
+            eta_secs: None,
+            timestamp: 0,
+            done: false,
+            failed: false,
+            output_dir: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -38,6 +70,7 @@ pub struct DownloaderSnapshot {
 pub struct Downloader {
     pub bin_dir: PathBuf,
     pub default_output_dir: PathBuf,
+    history_path: PathBuf,
     inner: Mutex<DownloaderInner>,
 }
 
@@ -49,6 +82,7 @@ struct DownloaderInner {
     installing_tools: bool,
     install_status: String,
     items: Vec<DownloadItem>,
+    cancel_ids: std::collections::HashSet<u64>,
 }
 
 impl Downloader {
@@ -70,17 +104,37 @@ impl Downloader {
 
         let local_yt = bin_dir.join("yt-dlp.exe");
         let local_ff = bin_dir.join("ffmpeg.exe");
+        let history_path = app_data_dir.join("downloads.json");
+        let loaded_items: Vec<DownloadItem> = std::fs::read_to_string(&history_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<DownloadItem>>(&s).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|mut it| {
+                if !it.done {
+                    it.done = true;
+                    it.failed = true;
+                    it.speed_bps = 0;
+                    it.eta_secs = None;
+                    it.status = "Interrupted".to_string();
+                }
+                it
+            })
+            .collect();
+        let next_id = loaded_items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
         let dl = Arc::new(Self {
             bin_dir,
             default_output_dir,
+            history_path,
             inner: Mutex::new(DownloaderInner {
-                next_id: 1,
+                next_id,
                 output_dir,
                 yt_dlp_cached: if local_yt.exists() { Some(local_yt) } else { None },
                 ffmpeg_cached: if local_ff.exists() { Some(local_ff) } else { None },
                 installing_tools: false,
                 install_status: String::new(),
-                items: Vec::new(),
+                items: loaded_items,
+                cancel_ids: std::collections::HashSet::new(),
             }),
         });
 
@@ -278,6 +332,9 @@ impl Downloader {
             return;
         }
         let is_data_url = url.starts_with("data:image/");
+        if !is_data_url && !url.starts_with("http://") && !url.starts_with("https://") {
+            return;
+        }
         let effective_mode = if is_data_url || mode == DownloadMode::Direct || is_direct_media_url(&url) {
             if mode == DownloadMode::Audio { DownloadMode::Audio } else { DownloadMode::Direct }
         } else {
@@ -288,23 +345,37 @@ impl Downloader {
             let id = {
                 let mut g = self.inner.lock().unwrap();
                 let id = g.next_id; g.next_id += 1;
+                let hint_name = if is_data_url {
+                    "inline_image".to_string()
+                } else {
+                    url.split('?').next().unwrap_or(&url).rsplit('/').next().unwrap_or("media").to_string()
+                };
                 g.items.insert(0, DownloadItem {
                     id,
                     url: if is_data_url { "inline-image".to_string() } else { url.clone() },
                     mode: DownloadMode::Direct,
-                    status: "Downloading highest quality media...".to_string(),
+                    kind: if is_data_url || is_image_url(&url) { "image".to_string() } else { "file".to_string() },
+                    file_name: hint_name,
+                    file_path: String::new(),
+                    status: "Downloading highest quality...".to_string(),
                     progress: 12.0,
+                    bytes_received: 0,
+                    total_bytes: 0,
+                    speed_bps: 0,
+                    eta_secs: None,
+                    timestamp: crate::storage::now_unix(),
                     done: false,
                     failed: false,
                     output_dir: out_dir.display().to_string(),
                 });
-                if g.items.len() > 20 { g.items.truncate(20); }
+                if g.items.len() > 100 { g.items.truncate(100); }
                 id
             };
             on_update();
             let this = self.clone();
             let ffmpeg = self.ffmpeg_path();
             thread::spawn(move || {
+                let started = std::time::Instant::now();
                 let res = download_direct_media(
                     &url,
                     fallback_url.as_deref(),
@@ -315,10 +386,14 @@ impl Downloader {
                 );
                 match res {
                     Ok(saved_name) => {
-                        this.update_item(id, &format!("Saved: {saved_name}"), 100.0, true, false);
+                        let full_path = out_dir.join(&saved_name);
+                        let fsize = std::fs::metadata(&full_path).map(|m| m.len()).unwrap_or(0);
+                        let elapsed = started.elapsed().as_secs_f64().max(0.1);
+                        let spd = (fsize as f64 / elapsed) as u64;
+                        this.finish_item_with_path(id, &saved_name, &full_path.display().to_string(), fsize, spd, &format!("Saved: {saved_name}"), true);
                     }
                     Err(msg) => {
-                        this.update_item(id, &msg, 0.0, true, true);
+                        this.finish_item_with_path(id, "", "", 0, 0, &msg, false);
                     }
                 }
                 on_update();
@@ -352,15 +427,23 @@ impl Downloader {
                     id,
                     url: url.clone(),
                     mode,
+                    kind: if mode == DownloadMode::Audio { "audio".to_string() } else { "video".to_string() },
+                    file_name: if mode == DownloadMode::Audio { "Audio Download".to_string() } else { "Video Download".to_string() },
+                    file_path: String::new(),
                     status: "Starting yt-dlp...".to_string(),
                     progress: 2.0,
+                    bytes_received: 0,
+                    total_bytes: 0,
+                    speed_bps: 0,
+                    eta_secs: None,
+                    timestamp: crate::storage::now_unix(),
                     done: false,
                     failed: false,
                     output_dir: out_dir.display().to_string(),
                 },
             );
-            if g.items.len() > 20 {
-                g.items.truncate(20);
+            if g.items.len() > 100 {
+                g.items.truncate(100);
             }
             id
         };
@@ -374,6 +457,8 @@ impl Downloader {
                 .arg("--no-warnings")
                 .arg("--no-playlist")
                 .arg("--windows-filenames")
+                .arg("--progress-template")
+                .arg("download:SQPROG|%(progress._percent_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s")
                 .arg("--retries")
                 .arg("3")
                 .arg("--fragment-retries")
@@ -462,23 +547,62 @@ impl Downloader {
             });
 
             let mut last_file = String::new();
+            let mut last_full_path = String::new();
             if let Some(stdout) = child.stdout.take() {
                 let reader = BufReader::new(stdout);
                 for line in reader.lines().map_while(Result::ok) {
-                    if let Some(pct) = parse_percent(&line) {
+                    if let Some(rest) = line.strip_prefix("SQPROG|") {
+                        let cols: Vec<&str> = rest.split('|').collect();
+                        let pct = cols.first().and_then(|s| parse_percent(s)).unwrap_or(0.0);
+                        let got = cols.get(1).and_then(|s| s.trim().parse::<u64>().ok()).unwrap_or(0);
+                        let tot = cols.get(2).and_then(|s| s.trim().parse::<u64>().ok())
+                            .or_else(|| cols.get(3).and_then(|s| s.trim().parse::<u64>().ok()))
+                            .unwrap_or(0);
+                        let spd = cols.get(4).and_then(|s| s.trim().parse::<f64>().ok()).map(|v| v.max(0.0) as u64).unwrap_or(0);
+                        let eta = cols.get(5).and_then(|s| s.trim().parse::<f64>().ok()).map(|v| v.max(0.0) as u64);
+                        this.update_progress_metrics(id, pct, got, tot, spd, eta, "Downloading...");
+                        on_update();
+                    } else if let Some(pct) = parse_percent(&line) {
                         this.update_item(id, line.trim(), pct, false, false);
                         on_update();
                     } else if line.contains("Destination:") {
                         if let Some(name) = line.split("Destination:").nth(1) {
-                            let base = Path::new(name.trim())
+                            let full = name.trim();
+                            let base = Path::new(full)
                                 .file_name()
                                 .map(|n| n.to_string_lossy().to_string())
                                 .unwrap_or_default();
                             if !base.is_empty() {
-                                last_file = base;
+                                last_file = base.clone();
+                                last_full_path = full.to_string();
+                                if let Ok(mut g) = this.inner.lock() {
+                                    if let Some(it) = g.items.iter_mut().find(|i| i.id == id) {
+                                        it.file_name = base;
+                                        it.file_path = full.to_string();
+                                    }
+                                }
                             }
                         }
                         this.update_item(id, "Downloading stream...", 5.0, false, false);
+                        on_update();
+                    } else if line.contains("[Merger] Merging formats into") {
+                        if let Some(p) = line.split('"').nth(1) {
+                            last_full_path = p.to_string();
+                            if let Some(n) = Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()) {
+                                last_file = n;
+                            }
+                        }
+                        this.update_item(id, "Merging video & audio...", 99.0, false, false);
+                        on_update();
+                    } else if line.contains("[ExtractAudio] Destination:") {
+                        if let Some(p) = line.split("Destination:").nth(1) {
+                            let full = p.trim();
+                            last_full_path = full.to_string();
+                            if let Some(n) = Path::new(full).file_name().map(|n| n.to_string_lossy().to_string()) {
+                                last_file = n;
+                            }
+                        }
+                        this.update_item(id, "Extracting high-quality MP3...", 99.0, false, false);
                         on_update();
                     } else if line.contains("has already been downloaded") {
                         this.update_item(id, "Already in Downloads\\Sequoia", 100.0, false, false);
@@ -497,13 +621,15 @@ impl Downloader {
             let exit = child.wait();
             match exit {
                 Ok(s) if s.success() => {
-                    let folder_name = out_dir.display().to_string();
+                    let fsize = if !last_full_path.is_empty() {
+                        std::fs::metadata(&last_full_path).map(|m| m.len()).unwrap_or(0)
+                    } else { 0 };
                     let done_msg = if last_file.is_empty() {
-                        format!("Saved to {folder_name}")
+                        format!("Saved to {}", out_dir.display())
                     } else {
                         format!("Saved: {last_file}")
                     };
-                    this.update_item(id, &done_msg, 100.0, true, false);
+                    this.finish_item_with_path(id, &last_file, &last_full_path, fsize, 0, &done_msg, true);
                 }
                 _ => {
                     let clean_err = err_msg
@@ -514,11 +640,112 @@ impl Downloader {
                     } else {
                         clean_err.to_string()
                     };
-                    this.update_item(id, &msg, 0.0, true, true);
+                    this.finish_item_with_path(id, &last_file, "", 0, 0, &msg, false);
                 }
             }
             on_update();
         });
+    }
+
+    pub fn register_browser_download(&self, url: &str, file_path: &str, total_bytes: u64) -> u64 {
+        let p = Path::new(file_path);
+        let file_name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "download".to_string());
+        let dir = p.parent().map(|d| d.display().to_string()).unwrap_or_else(|| self.output_dir().display().to_string());
+        let mut g = self.inner.lock().unwrap();
+        let id = g.next_id;
+        g.next_id += 1;
+        g.items.insert(0, DownloadItem {
+            id,
+            url: url.to_string(),
+            mode: DownloadMode::Direct,
+            kind: "file".to_string(),
+            file_name,
+            file_path: file_path.to_string(),
+            status: "Starting download...".to_string(),
+            progress: 0.0,
+            bytes_received: 0,
+            total_bytes,
+            speed_bps: 0,
+            eta_secs: None,
+            timestamp: crate::storage::now_unix(),
+            done: false,
+            failed: false,
+            output_dir: dir,
+        });
+        if g.items.len() > 100 { g.items.truncate(100); }
+        id
+    }
+
+    pub fn update_browser_download(&self, id: u64, bytes_received: u64, total_bytes: u64, speed_bps: u64, eta_secs: Option<u64>) {
+        let pct = if total_bytes > 0 {
+            (bytes_received as f64 * 100.0 / total_bytes as f64) as f32
+        } else {
+            0.0
+        };
+        self.update_progress_metrics(id, pct, bytes_received, total_bytes, speed_bps, eta_secs, "Downloading...");
+    }
+
+    pub fn finish_browser_download(&self, id: u64, file_path: &str, final_bytes: u64, ok: bool, err_msg: &str) {
+        let name = Path::new(file_path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let status = if ok {
+            if name.is_empty() { "Completed".to_string() } else { format!("Saved: {name}") }
+        } else if !err_msg.is_empty() {
+            err_msg.to_string()
+        } else {
+            "Interrupted".to_string()
+        };
+        self.finish_item_with_path(id, &name, file_path, final_bytes, 0, &status, ok);
+    }
+
+    pub fn request_cancel(&self, id: u64) -> bool {
+        if let Ok(mut g) = self.inner.lock() {
+            if g.items.iter().any(|i| i.id == id && !i.done) {
+                g.cancel_ids.insert(id);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn is_cancel_requested(&self, id: u64) -> bool {
+        self.inner.lock().map(|g| g.cancel_ids.contains(&id)).unwrap_or(false)
+    }
+
+    pub fn remove_item(&self, id: u64) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.cancel_ids.remove(&id);
+            g.items.retain(|i| i.id != id);
+            self.save_history_locked(&g.items);
+        }
+    }
+
+    pub fn clear_history(&self) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.items.retain(|i| !i.done);
+            self.save_history_locked(&g.items);
+        }
+    }
+
+    pub fn open_file(path: &str) {
+        #[cfg(target_os = "windows")]
+        {
+            let p = Path::new(path);
+            if p.is_file() {
+                let _ = Command::new("explorer.exe").arg(p).spawn();
+            }
+        }
+    }
+
+    pub fn reveal_in_folder(path: &str) {
+        #[cfg(target_os = "windows")]
+        {
+            let p = Path::new(path);
+            if p.exists() {
+                let _ = Command::new("explorer.exe").arg(format!("/select,{}", p.display())).spawn();
+            } else if let Some(parent) = p.parent().filter(|d| d.is_dir()) {
+                let _ = Command::new("explorer.exe").arg(parent).spawn();
+            }
+        }
     }
 
     pub fn open_downloads_folder(&self) {
@@ -530,6 +757,50 @@ impl Downloader {
         }
     }
 
+    fn save_history_locked(&self, items: &[DownloadItem]) {
+        if let Ok(json) = serde_json::to_string_pretty(items) {
+            let _ = std::fs::write(&self.history_path, json);
+        }
+    }
+
+    fn update_progress_metrics(&self, id: u64, progress: f32, got: u64, total: u64, speed_bps: u64, eta_secs: Option<u64>, status: &str) {
+        if let Ok(mut g) = self.inner.lock() {
+            if let Some(item) = g.items.iter_mut().find(|i| i.id == id) {
+                item.progress = progress.clamp(0.0, 100.0);
+                item.bytes_received = got;
+                if total > 0 { item.total_bytes = total; }
+                item.speed_bps = speed_bps;
+                item.eta_secs = eta_secs;
+                item.status = status.chars().take(96).collect();
+            }
+        }
+    }
+
+    fn finish_item_with_path(&self, id: u64, file_name: &str, file_path: &str, final_bytes: u64, avg_speed: u64, status: &str, ok: bool) {
+        if let Ok(mut g) = self.inner.lock() {
+            if let Some(item) = g.items.iter_mut().find(|i| i.id == id) {
+                if !file_name.is_empty() { item.file_name = file_name.to_string(); }
+                if !file_path.is_empty() {
+                    item.file_path = file_path.to_string();
+                    if let Some(parent) = Path::new(file_path).parent() {
+                        item.output_dir = parent.display().to_string();
+                    }
+                }
+                if final_bytes > 0 {
+                    item.bytes_received = final_bytes;
+                    item.total_bytes = final_bytes;
+                }
+                item.speed_bps = avg_speed;
+                item.eta_secs = Some(0);
+                item.progress = if ok { 100.0 } else { 0.0 };
+                item.done = true;
+                item.failed = !ok;
+                item.status = status.chars().take(120).collect();
+            }
+            self.save_history_locked(&g.items);
+        }
+    }
+
     fn update_item(&self, id: u64, status: &str, progress: f32, done: bool, failed: bool) {
         if let Ok(mut g) = self.inner.lock() {
             if let Some(item) = g.items.iter_mut().find(|i| i.id == id) {
@@ -538,8 +809,18 @@ impl Downloader {
                 item.done = done;
                 item.failed = failed;
             }
+            if done {
+                self.save_history_locked(&g.items);
+            }
         }
     }
+}
+
+fn is_image_url(url: &str) -> bool {
+    let base = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".bmp"]
+        .iter()
+        .any(|ext| base.ends_with(ext))
 }
 
 fn is_direct_media_url(url: &str) -> bool {
@@ -718,7 +999,7 @@ fn curl_download_to(url: &str, dest: &Path, referer: Option<&str>) -> bool {
     if let Some(r) = referer.filter(|s| s.starts_with("http://") || s.starts_with("https://")) {
         cmd.arg("-H").arg(format!("Referer: {r}"));
     }
-    cmd.arg("-o").arg(dest).arg(url);
+    cmd.arg("-o").arg(dest).arg("--").arg(url);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;

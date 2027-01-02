@@ -10,6 +10,7 @@ pub const WELCOME_URL: &str = "http://rustbrowser.localhost/welcome";
 pub enum SidePanel {
     Bookmarks,
     History,
+    Downloads,
     Adblock,
     Extensions,
     Home,
